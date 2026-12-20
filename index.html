@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Emberwood • The Long Night</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main id="world"></main>
+    <div id="hud" hidden>
+      <div id="player" class="panel">
+        <div id="face"></div>
+        <div>
+          <div id="life"></div>
+          <div id="heat">
+            <i></i>
+            <div class="track"><div id="fuel"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="panel" id="day">
+        <i></i>
+        <div>
+          <div class="row"><b id="date"></b><span id="time"></span></div>
+          <div class="track"><div id="cycle"></div></div>
+        </div>
+      </div>
+      <div id="stock" class="panel"></div>
+      <div id="partner"></div>
+      <div id="area"></div>
+      <div id="tip"></div>
+      <div id="notice"></div>
+      <div class="panel" id="quest">
+        <div class="row"><i></i><strong id="goal"></strong></div>
+        <div id="task"></div>
+      </div>
+      <div id="bar"></div>
+      <div id="buttons">
+        <button
+          id="audio"
+          class="panel"
+          aria-label="Toggle audio"
+          title="Sound [M]"
+        ></button
+        ><button
+          class="panel"
+          id="pause"
+          aria-label="Pause"
+          title="Pause & controls [Esc]"
+        >
+          <svg viewBox="0 0 16 16"><path d="M3 2h4v12H3zm6 0h4v12H9z" /></svg>
+        </button>
+      </div>
+      <div id="shade" hidden><section class="panel" id="dialog"></section></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

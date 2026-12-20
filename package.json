@@ -1,0 +1,19 @@
+{
+  "name": "emberwood",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "phaser": "3.90.0",
+    "@fontsource/jersey-10": "5.2.5"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "prettier": "3.6.2"
+  }
+}

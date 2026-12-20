@@ -9,3 +9,6 @@
 - Keep code modular; read only specific files relevant to the task.
 - Do NOT paste code blocks or write long explanations in chat.
 - Always reply in Russian with a concise bulleted list (max 7 short lines).
+
+## Delivery
+- After verifying each requested game update, commit the relevant files and push to origin/main. Preserve remote changes and never force-push. Verify the remote commit before reporting delivery.
