@@ -1,13 +1,64 @@
 import Phaser from "phaser";
-import { brushes, canvas, random, paintPlateau } from "./art";
+import { brushes, canvas, random, cityHouse, paintPlateau } from "./art";
+export const halfW = 1600,
+  halfH = 1300;
 export const river = (y: number) =>
-  235 + Math.sin(y / 76) * 30 + Math.cos(y / 36) * 12;
-export const bridge = (y: number) =>
-  Math.abs(y - 15) < 19 || Math.abs(y + 260) < 19 || Math.abs(y - 287) < 19;
+  255 +
+  Math.sin(y / 76) * 30 +
+  Math.cos(y / 36) * 12 -
+  Math.min(125, Math.max(0, y - 100) * 0.7);
+const branches = [
+  (x: number) => -686 + Math.sin(x / 135) * 85 + Math.cos(x / 62) * 17,
+  (x: number) => 594 + Math.sin(x / 145) * 60 + Math.sin(x / 48) * 22,
+];
+export const ponds = [
+  [-905, -309, 97, 62],
+  [-570, 350, 112, 74],
+  [-1180, 945, 158, 103],
+  [865, -515, 138, 76],
+  [1120, -905, 100, 86],
+  [-517, -1050, 128, 56],
+];
+const crossings = [-1030, -260, 15, 287, 802, 1110];
+const fordX = [-1270, -655, 0];
+export const bridges = [
+  ...crossings.map((y) => ({ x: river(y), y, vertical: false })),
+  ...branches.flatMap((f) =>
+    fordX.map((x) => ({ x, y: f(x), vertical: true })),
+  ),
+];
+function water(x: number, y: number, pad: number) {
+  return (
+    Math.abs(x - river(y)) < 35 + pad ||
+    (x < 315 &&
+      branches.some(
+        (f) => x <= river(f(x)) && Math.abs(y - f(x)) < 26 + pad,
+      )) ||
+    ponds.some(
+      ([u, v, w, h]) =>
+        ((x - u) / (w + pad)) ** 2 + ((y - v) / (h + pad)) ** 2 < 1,
+    )
+  );
+}
 export const wet = (x: number, y: number) =>
-  Math.abs(x - river(y)) < 36 && !bridge(y);
+  water(x, y, 0) &&
+  !bridges.some(
+    (b) =>
+      Math.abs(x - b.x) < (b.vertical ? 17 : 60) &&
+      Math.abs(y - b.y) < (b.vertical ? 60 : 17),
+  );
 export const isCity = (x: number, y: number) =>
-  y > 180 + Math.sin(x / 55) * 9 && x > -235;
+  x >= 288 && x < 1504 && y >= 224 && y < 1232;
+export const blocks = [
+  { x: 500, y: 528, title: "Маркет" },
+  { x: 900, y: 528, title: "Гараж" },
+  { x: 1300, y: 528, title: "Дом № 7" },
+  { x: 500, y: 1008, title: "Аптека" },
+  { x: 900, y: 1008, title: "Станция" },
+  { x: 1300, y: 1008, title: "Дом № 9" },
+];
+export const indoors = (p: Spot) =>
+  blocks.find((b) => Math.abs(b.x - p.x) < 108 && p.y < b.y && p.y > b.y - 144);
 export const region = (x: number, y: number) =>
   onPlateau(x, y)
     ? "Скалистое плато"
@@ -15,7 +66,7 @@ export const region = (x: number, y: number) =>
       ? "Разрушенный город"
       : x > 340
         ? "Пепельные руины"
-        : x > 165
+        : x > 165 || water(x, y, 40)
           ? "Ивовая река"
           : y < -170
             ? "Глухие сосны"
@@ -26,6 +77,15 @@ const path = (x: number, y: number) =>
   Math.min(
     Math.abs(y - 11 - 8 * Math.sin(x / 35)) - 13,
     Math.abs(x - 15 * Math.sin(y / 35)) - 11,
+    Math.abs(y - 287 - 7 * Math.sin(x / 47)) - 13,
+    Math.abs(y + 260 - 10 * Math.sin(x / 52)) - 11,
+    Math.abs(y + 1030 - 34 * Math.sin((x - 240) / 138)) - 10,
+    Math.abs(y - 802 - 54 * Math.sin((x - 100) / 185)) - 10,
+    Math.abs(y - 1110 - 38 * Math.sin((x - 150) / 160)) - 10,
+    Math.abs(x + 655 - 12 * Math.sin(y / 45)) - 11,
+    Math.abs(x + 1270 - 24 * Math.sin((y - 590) / 199)) - 11,
+    Math.abs(x - 725 - 72 * Math.sin(y / 160)) - 11,
+    Math.abs(x - 1350 - 94 * Math.sin(y / 190)) - 11,
     Math.hypot(x * 0.52, (y + 4) * 0.83) - 46,
     Math.hypot(x + 104, y + 25) - 27,
     Math.hypot(x - 105, y + 25) - 27,
@@ -33,9 +93,9 @@ const path = (x: number, y: number) =>
   );
 export function ground(scene: Phaser.Scene) {
   const r = random(193),
-    c = canvas(1500, 1200),
+    c = canvas(halfW * 2, halfH * 2),
     { box, line, oval } = brushes(c);
-  c.translate(750, 600);
+  c.translate(halfW, halfH);
   function noise(x: number, y: number) {
     return (
       Math.sin(x / 23 + y / 14) +
@@ -47,8 +107,8 @@ export function ground(scene: Phaser.Scene) {
     amber = ["#98703f", "#ae833e", "#bc943f", "#cfa445", "#dcb148"],
     cold = ["#316c59", "#44835b", "#50915b", "#60a562", "#74b666"],
     pale = ["#65785a", "#778862", "#889961", "#91a766", "#9fb468"];
-  for (let y = -600; y < 600; y += 2)
-    for (let x = -750; x < 750; x += 2) {
+  for (let y = -halfH; y < halfH; y += 2)
+    for (let x = -halfW; x < halfW; x += 2) {
       let n = noise(x, y) + r() * 0.85,
         d = path(x, y) + n * 2 + r() * 3,
         index = Math.max(0, Math.min(4, Math.floor(2 + n * 0.86)));
@@ -76,9 +136,9 @@ export function ground(scene: Phaser.Scene) {
           : a[index],
       );
     }
-  for (let i = 0; i < 68500; i++) {
-    let x = r() * 1500 - 750,
-      y = r() * 1200 - 600;
+  for (let i = 0; i < 254000; i++) {
+    let x = (2 * r() - 1) * halfW,
+      y = (2 * r() - 1) * halfH;
     if (path(x, y) < -3) {
       if (r() < 0.45) {
         let w = 1 + ((r() * 5) | 0);
@@ -94,9 +154,9 @@ export function ground(scene: Phaser.Scene) {
       line(x + 2, y - 3, x + 1, y, color);
     }
   }
-  for (let i = 0; i < 2400; i++) {
-    let x = r() * 1500 - 750,
-      y = r() * 1200 - 600;
+  for (let i = 0; i < 8600; i++) {
+    let x = (2 * r() - 1) * halfW,
+      y = (2 * r() - 1) * halfH;
     if (path(x, y) < 5) continue;
     let a = ["#fff2b0", "#ffb816", "#fffef6", "#fa7152", "#bfb0ff"][
       (r() * 5) | 0
@@ -115,73 +175,145 @@ export function ground(scene: Phaser.Scene) {
     const x = 150 - Math.max(0, y - 74) * 4 + r() * 16 - 8;
     oval(x, y, 3, 2, r() < 0.25 ? "#dea35d" : "#edb96b");
   }
-  const pavement = scene.textures
-    .get("pavement")
-    .getSourceImage() as HTMLImageElement;
-  for (let y = 176; y < 600; y += 16)
-    for (let x = -232; x < 750; x += 16) {
-      if (!isCity(x, y)) continue;
-      const road =
-        Math.abs(x + 12) < 34 ||
-        Math.abs(y - 310) < 28 ||
-        Math.abs(x - 365) < 24;
-      const cell = road
-        ? r() < 0.86
-          ? [80, 128]
-          : [80, 144]
-        : [
-            [0, 0],
-            [0, 16],
-            [104, 0],
-            [0, 32],
-          ][Math.floor(r() * 4)];
-      box(x, y, 16, 16, road ? "#56515b" : "#685a51");
+  const img = (k: string) =>
+    scene.textures.get(k).getSourceImage() as HTMLImageElement;
+  const pavement = img("pavement");
+  for (let y = 224; y < 1232; y += 16)
+    for (let x = 288; x < 1504; x += 16) {
+      const dx = Math.abs(((x + 8 - 304 + 400) % 400) - 200);
+      const dy = Math.abs(((y + 8 - 288 + 432) % 432) - 216);
+      const street = dx >= 160 || dy >= 176,
+        walkway = dx >= 144 || dy >= 160;
+      const cell = street
+        ? [80, r() < 0.92 ? 128 : 144]
+        : walkway
+          ? [112, 16]
+          : r() < 0.18
+            ? [16, 0]
+            : [0, 0];
+      box(x, y, 16, 16, street ? "#54505b" : "#756464");
       c.drawImage(pavement, cell[0], cell[1], 16, 16, x, y, 16, 16);
-      if (road && r() < 0.09) {
-        line(x + 3, y + 1, x + 5, y + 5, "#37343a");
-        line(x + 5, y + 5, x + 11, y + 8, "#37343a");
-        line(x + 11, y + 8, x + 13, y + 15, "#37343a");
+      if (walkway && !street) {
+        box(x, y, 16, 16, "#b2a39988");
+        box(x, y, 16, 1, "#e3c9b566");
+        box(x, y, 1, 16, "#56445899");
       }
+      if (dx < 160 && dy >= 176) {
+        if (y % 432 === 288 && x % 32 === 0) box(x, y, 13, 2, "#c0ae85");
+        if (dy === 184) box(x, y + (y % 432 < 288 ? 1 : 14), 16, 1, "#d1c1ae");
+        if (dx === 152) box(x + 4, y, 7, 10, "#c1b4a4");
+      }
+      if (dy < 176 && dx >= 160) {
+        if (x % 400 === 304 && y % 32 === 0) box(x, y, 2, 13, "#c0ae85");
+        if (dx === 168) box(x + (x % 400 < 304 ? 1 : 14), y, 1, 16, "#d1c1ae");
+        if (dy === 168) box(x, y + 4, 10, 7, "#c1b4a4");
+      }
+      if (street && r() < 0.13) {
+        line(x + 3, y, x + 6, y + 6, "#393342");
+        line(x + 6, y + 6, x + 13, y + 10, "#393342");
+        line(x + 7, y + 6, x + 5, y + 14, "#393342");
+      }
+      if (r() < 0.015) c.drawImage(img("litter"), x, y);
     }
-  for (let y = 218; y < 600; y += 28) box(-13, y, 2, 10, "#ad9c76");
-  for (let x = -220; x < 730; x += 26) box(x, 309, 10, 2, "#ac9c76");
-  for (let y = -600; y < 600; y++) {
-    let x = river(y),
-      width = 38 + 2 * Math.sin(y / 8) + r() * 2;
-    for (let [n, color] of [
-      "#ad954e",
-      "#875137",
-      "#553a32",
-      "#55baa1",
-      "#339a9f",
-      "#2288a2",
-    ].entries()) {
-      let bankY = y,
-        b = Math.round(width - [0, 1, 3, 5, 7, 10][n]);
-      box(x - b, bankY, b * 2, 2, color);
+  for (const { x, y } of blocks) {
+    for (let i = 0; i < 8; i++) {
+      box(x - 16, y + i * 12, 32, 11, "#927875");
+      box(x - 16, y + i * 12, 32, 2, "#b49d89");
     }
-    if (r() < 0.8)
-      box(
-        x + r() * 56 - 28,
-        y,
-        (1 + r() * 10) | 0,
-        1,
-        r() < 0.5 ? "#5ad1c9" : "#207591",
-      );
+    for (let i = -1; i <= 1; i++) {
+      box(x + 65 + 34 * i, y + 55, 2, 54, "#b39a7a");
+      box(x + 65 + 34 * i, y + 54, 34, 2, "#b39a7a");
+    }
   }
-  for (let y of [-260, 15, 287]) {
-    let x = Math.round(river(y));
-    for (let i = -54; i < 55; i += 6) {
-      box(x + i, y - 18, 6, 38, "#5e3830");
-      box(x + i, y - 17, 5, 34, "#af5c36");
-      box(x + i, y - 17, 2, 34, "#d7894a");
-      box(x + i, y - 9 + r() * 12, 1, 10, "#92543e");
-    }
-    for (let j of [-17, 17])
-      for (let i = -51; i <= 51; i += 17) {
-        box(x + i - 3, y + j - 6, 7, 10, "#4e302c");
-        oval(x + i, y + j - 6, 3, 2, "#edb273");
+  const banks = [
+    "#af974e",
+    "#754537",
+    "#523337",
+    "#74c3a3",
+    "#359faf",
+    "#2288a2",
+  ];
+  function stream(
+    from: number,
+    to: number,
+    curve: (n: number) => number,
+    width: number,
+  ) {
+    for (let n = from; n < to; n++) {
+      const centre = curve(n),
+        span = width + Math.sin(n / 8) * 1.6 + r();
+      for (const [i, tint] of banks.entries()) {
+        const w = Math.round(span - [0, 1, 3, 5, 7, 10][i]);
+        box(centre - w, n, w * 2, 1, tint);
       }
+      if (r() < 0.72)
+        box(
+          centre + (r() - 0.5) * (width * 2 - 16),
+          n,
+          Math.floor(r() * 9) + 1,
+          1,
+          r() < 0.4 ? "#5ad1c9" : "#207591",
+        );
+    }
+  }
+  c.save();
+  c.transform(0, 1, 1, 0, 0, 0);
+  for (const f of branches) {
+    let end = 0;
+    while (end < river(f(end))) end++;
+    stream(-halfW, end, f, 30);
+  }
+  c.restore();
+  stream(-halfH, halfH, river, 39);
+  for (const f of branches) {
+    let x = 0;
+    while (x < river(f(x))) x++;
+    oval(x - 31, f(x), 20, 20, banks[5]);
+  }
+  for (const [x, y, w, h] of ponds) {
+    banks.forEach((tint, i) => oval(x, y, w + 4 - i * 2, h + 4 - i * 2, tint));
+    for (let i = 0; i < 115; i++) {
+      const a = r() * Math.PI * 2,
+        u = x + w * Math.cos(a),
+        v = y + h * Math.sin(a);
+      if (i % 3 === 0) {
+        oval(u, v, 6, 3, "#58494a");
+        oval(u, v - 2, 5, 3, "#928877");
+        box(u - 2, v - 5, 4, 1, "#ddc492");
+      } else
+        for (let j = -2; j < 3; j++)
+          line(
+            u,
+            v,
+            u + j * 2,
+            v - 3 - r() * 10,
+            j % 2 ? "#4c7337" : "#99b84b",
+          );
+      box(
+        x + (u - x) * r() * 0.87,
+        y + (v - y) * r() * 0.82,
+        3 + Math.floor(r() * 7),
+        1,
+        "#5ad1c9",
+      );
+    }
+  }
+  for (const b of bridges) {
+    c.save();
+    c.translate(Math.round(b.x), Math.round(b.y));
+    if (b.vertical) c.rotate(Math.PI / 2);
+    for (let i = -60; i < 60; i += 6) {
+      box(i, -18, 6, 38, "#5e3830");
+      box(i, -17, 5, 34, "#af5c36");
+      box(i, -17, 2, 34, "#d7894a");
+      box(i, -9 + r() * 12, 1, 10, "#92543e");
+    }
+    for (const j of [-17, 17])
+      for (let i = -56; i <= 56; i += 16) {
+        box(i - 3, j - 6, 7, 10, "#4e302c");
+        oval(i, j - 6, 3, 2, "#edb273");
+      }
+    c.restore();
   }
   for (const plateau of plateaus) paintPlateau(c, plateau.x, plateau.y);
   scene.textures.addCanvas("land", c.canvas);
@@ -202,7 +334,19 @@ export const lairs = [
   { x: 480, y: -25, key: "bones", title: "Каменный страж" },
   { x: 0, y: -355, key: "dead", title: "Пустая оболочка" },
 ];
-const plateaus = [lairs[0], lairs[2]];
+const plateaus = [
+  lairs[0],
+  lairs[2],
+  ...[
+    [-1020, -945],
+    [-1100, 375],
+    [850, -790],
+    [-710, 1095],
+  ].flatMap(([x, y]) => [
+    { x, y },
+    { x, y: y - 156 },
+  ]),
+];
 const onPlateau = (x: number, y: number) =>
   plateaus.some((p) => Math.abs(p.x - x) < 106 && y > p.y - 73 && y < p.y + 95);
 export type Collider = Spot & { half: number; depth: number; solid: boolean };
@@ -252,8 +396,8 @@ export function unstick(actor: Spot, rects: Collider[]) {
       if (
         d >= best ||
         wet(x, y) ||
-        Math.abs(x) >= 650 ||
-        Math.abs(y) >= 490 ||
+        Math.abs(x) >= halfW - 8 ||
+        Math.abs(y) >= halfH - 8 ||
         nearby.some((a) => overlaps(a, x, y))
       )
         continue;
@@ -290,7 +434,8 @@ export function fenceLayout() {
 export function cliffWalls() {
   const walls: Collider[] = [];
   for (const { x, y } of plateaus) {
-    walls.push(collider(x - 2, y - 64, 102, 9));
+    if (!plateaus.some((p) => p.x === x && p.y === y - 156))
+      walls.push(collider(x - 2, y - 64, 102, 9));
     for (const sign of [-1, 1]) {
       walls.push(collider(x - 2 + sign * 99, y + 95, 6, 168));
       walls.push(collider(x + sign * 61, y + 95, 44, 47));
@@ -349,12 +494,17 @@ export type Tree = Spot & {
 export function populate(s: Phaser.Scene) {
   let trees: Tree[] = [],
     r = random(235);
+  // Keep the thousands of static sprites off Phaser's display list until their sector is visible.
+  const scenery: Phaser.GameObjects.Image[] = [];
   function put(x: number, y: number, k: string, w = 1) {
-    s.add
-      .image(x + 2, y - 2, "shade")
+    const shadow = new Phaser.GameObjects.Image(s, x + 2, y - 2, "shade")
       .setScale(w, Math.min(1.7, w))
       .setDepth(-1500);
-    return s.add.image(x, y, k).setOrigin(0.5, 1).setDepth(y);
+    const pic = new Phaser.GameObjects.Image(s, x, y, k)
+      .setOrigin(0.5, 1)
+      .setDepth(y);
+    scenery.push(shadow, pic);
+    return pic;
   }
   put(0, -30, "pit");
   for (let i = 0; i < 4; i++)
@@ -364,53 +514,103 @@ export function populate(s: Phaser.Scene) {
   put(414, 11, "statue");
   put(548, 11, "statue");
   put(crypt.x, crypt.y, "hatch", 1.3);
-  for (const y of [15, -260, 287]) {
-    put(river(y) - 52, y - 16, "lamp", 0.45);
-    put(river(y) + 52, y + 16, "lamp", 0.45);
+  for (const { x, y, vertical } of bridges)
+    for (const d of [-1, 1])
+      put(
+        Math.round(x + d * (vertical ? 19 : 54)),
+        Math.round(y + d * (vertical ? 54 : 19)),
+        "lamp",
+        0.45,
+      );
+  const obstacles: Collider[] = [],
+    roofs: Phaser.GameObjects.Image[] = [];
+  function prop(x: number, y: number, k: string) {
+    const pic = put(x, y, k);
+    obstacles.push(
+      collider(x, y, pic.width / 2 + 1, Math.min(16, pic.height * 0.6)),
+    );
   }
-  const obstacles = [];
-  for (const [x, y, key] of [
-    [-105, 231, "wreck"],
-    [78, 255, "rustcar"],
-    [115, 333, "wreck"],
-    [-139, 382, "rustcar"],
-    [380, 330, "rustcar"],
-    [455, 412, "wreck"],
-    [304, 451, "rustcar"],
-    [-155, 210, "rubble"],
-    [-111, 210, "rubble"],
-    [-68, 210, "rubble"],
-    [55, 275, "rubble"],
-    [97, 275, "rubble"],
-    [136, 275, "rubble"],
-    [-177, 365, "bricks"],
-    [-75, 376, "bricks"],
-    [427, 376, "rubble"],
-    [474, 376, "rubble"],
-    [324, 355, "bricks"],
-    [310, 415, "rubble"],
-    [345, 415, "rubble"],
-    [-65, 307, "reinforced"],
-    [43, 313, "reinforced"],
-    [410, 316, "reinforced"],
-    [-41, 228, "streetlamp"],
-    [34, 334, "streetlamp"],
-    [336, 297, "streetlamp"],
-    [400, 402, "streetlamp"],
-    [-154, 397, "barrelRust"],
-    [-143, 392, "barrelRust"],
-    [143, 340, "barrelRust"],
-    [450, 395, "barrelRust"],
-  ] as const) {
-    const pic = put(x, y, key);
-    if (key !== "streetlamp")
-      obstacles.push({
-        solid: true,
-        x,
-        y,
-        half: pic.width * 0.44,
-        depth: Math.min(12, pic.height * 0.54),
-      });
+  for (const [i, { x, y, title }] of blocks.entries()) {
+    cityHouse(s, i, title);
+    s.add
+      .image(x, y, "floor" + i)
+      .setOrigin(0.5, 1)
+      .setDepth(-2000);
+    roofs.push(
+      s.add
+        .image(x, y, "roof" + i)
+        .setOrigin(0.5, 1)
+        .setDepth(y - 0.1),
+    );
+    obstacles.push(
+      collider(x, y - 121, 112, 23),
+      collider(x - 32, y - 90, 6, 54),
+      collider(x - 32, y - 5, 6, 51),
+    );
+    for (const d of [-1, 1]) {
+      obstacles.push(
+        collider(x + d * 108, y, 6, 144),
+        collider(x + d * 63, y, 51, 9),
+      );
+      put(x + d * 140, y + 20, "streetlamp");
+      put(x + d * 133, y - 165, "tires");
+      for (let j = 0; j < 3; j++) prop(x + d * (38 + 32 * j), y - 177, "wire");
+      for (let j = 0; j < 4; j++) put(x + d * (50 + 16 * j), y - 155, "rubble");
+      put(x + d * 141, y + 114, d === 1 ? "hydrant" : "stopSign");
+      put(x + d * 43, y + 13, "bricks");
+      put(x + d * 80, y + 8, "barrelRust");
+    }
+    const items = [
+      ["fridge", "cart", "vending"],
+      ["barrelRust", "tires", "generator"],
+      ["bed", "bench", "fridge"],
+      ["shelf", "shelf", "fridge"],
+      ["vending", "bench", "generator"],
+      ["fridge", "bed", "bench"],
+    ][i];
+    prop(x - 86, y - 96, items[0]);
+    prop(x + 48, y - 68, items[1]);
+    prop(x + 86, y - 101, items[2]);
+    prop(x + 12, y - 102, "shelf");
+    prop(x - 77, y - 20, "bench");
+    for (let j = 0; j < 4; j++) prop(x - 122 + j * 16, y + 70, "reinforced");
+    prop(x - 78, y + 58, "barrelRust");
+    prop(x - 134, y + 88, "cart");
+    prop(x + 180, y + 20, i % 2 ? "rustcar" : "wreck");
+    for (let j = 0; j < 5; j++)
+      put(
+        x + Math.floor(r() * 250) - 125,
+        y + Math.floor(r() * 74) + 24,
+        ["litter", "tires", "trash", "traffic", "debris"][j],
+        0.45,
+      );
+    obstacles.push(collider(x + 82, y + 89, 14, 31));
+  }
+  for (const [x, y] of [
+    [-1020, -1099],
+    [-1100, 220],
+    [850, -940],
+    [1220, -225],
+    [-710, 945],
+  ]) {
+    put(x, y, "rune", 2).setDepth(-1450);
+    for (const d of [-1, 1]) {
+      put(x + d * 44, y - 23, "pillar");
+      put(x + d * 58, y + 32, "statue");
+    }
+  }
+  for (const [x, y] of [
+    [-219, 42],
+    [-97, 212],
+    [75, 255],
+    [323, 46],
+    [60, -179],
+    [-780, 65],
+    [-826, 267],
+  ]) {
+    for (let i = 0; i < 3; i++) put(x + i * 16, y, "wall");
+    put(x - 11, y, "lamp", 0.45);
+    put(x + 40, y + 6, "berries", 0.5);
   }
   const addTree = (x: number, y: number, kind: number) => {
     let pic = put(x, y, "tree" + kind, 1.12);
@@ -442,9 +642,9 @@ export function populate(s: Phaser.Scene) {
     [-148, 181, 2],
   ])
     addTree(x, y, k);
-  for (let i = 0; i < 2200; i++) {
-    let x = Math.round(r() * 1440 - 720),
-      y = Math.round(r() * 1120 - 560);
+  for (let i = 0; i < 12500; i++) {
+    let x = Math.round((r() * 2 - 1) * (halfW - 20)),
+      y = Math.round((r() * 2 - 1) * (halfH - 20));
     if (
       isCity(x, y) ||
       plateaus.some(
@@ -453,10 +653,12 @@ export function populate(s: Phaser.Scene) {
       dist({ x, y }, crypt) < 55 ||
       (Math.abs(x) < 178 && y > -120 && y < 175) ||
       path(x, y) < 7 ||
-      Math.abs(x - river(y)) < 49 ||
+      water(x, y, 16) ||
       lairs.some((l) => dist(l, { x, y }) < 95) ||
       dist({ x, y }, { x: 0, y: 300 }) < 95 ||
-      trees.some((t) => dist(t, { x, y }) < 32)
+      trees.some(
+        (t) => Math.abs(t.x - x) < 32 && (t.x - x) ** 2 + (t.y - y) ** 2 < 1024,
+      )
     )
       continue;
     let k =
@@ -477,9 +679,9 @@ export function populate(s: Phaser.Scene) {
                 : 6;
     addTree(x, y, k);
   }
-  for (let i = 0; i < 850; i++) {
-    let x = Math.round(r() * 1400 - 700),
-      y = Math.round(r() * 1080 - 540);
+  for (let i = 0; i < 5200; i++) {
+    let x = Math.round((r() * 2 - 1) * (halfW - 20)),
+      y = Math.round((r() * 2 - 1) * (halfH - 20));
     if (
       isCity(x, y) ||
       plateaus.some(
@@ -487,38 +689,71 @@ export function populate(s: Phaser.Scene) {
       ) ||
       dist({ x, y }, crypt) < 55 ||
       path(x, y) < 17 ||
-      Math.abs(x - river(y)) < 47 ||
+      water(x, y, 10) ||
       (Math.abs(x) < 176 && Math.abs(y) < 128)
     )
       continue;
-    put(x, y, "shrub" + (x < -230 ? 2 : 0), 0.9);
+    put(
+      x,
+      y,
+      i % 4 === 0
+        ? "berries"
+        : i % 4 === 1
+          ? "mushroom"
+          : "shrub" + (x < -230 ? 2 : 0),
+      i % 4 < 2 ? 0.4 : 0.9,
+    );
   }
-  return { trees, put, obstacles };
+  return { trees, put, obstacles, roofs, scenery };
 }
 
 export const crypt = { x: 434, y: -84 };
-export const caches = [
-  { x: -120, y: 253 },
-  { x: 117, y: 351 },
-  { x: 460, y: 393 },
-];
+export const caches = blocks.flatMap(({ x, y }, i) => [
+  {
+    x: x - 72,
+    y: y - 68,
+    texture: "loot",
+    name: "ящик",
+    scrap: 2,
+    tools: 2,
+    parts: 0,
+  },
+  {
+    x: x + 76,
+    y: y - 42,
+    texture: "locker",
+    name: "шкафчик",
+    scrap: 1,
+    tools: 1,
+    parts: 2,
+  },
+  {
+    x: x + 82,
+    y: y + 92,
+    texture: i % 2 ? "wreck" : "rustcar",
+    name: "багажник",
+    scrap: 4,
+    tools: 0,
+    parts: 1,
+  },
+]);
 export const rooms = {
   house: {
-    x: 1060,
+    x: 3060,
     name: "Главный дом",
     props: [
-      { x: 1004, y: -13, key: "bed", action: "Отдохнуть до рассвета" },
-      { x: 1058, y: -32, key: "chest", action: "Расширить заплечный мешок" },
-      { x: 1114, y: -27, key: "rack", action: "Усилить топор и меч" },
-      { x: 1060, y: 59, key: "mat", action: "Выйти во двор" },
+      { x: 3004, y: -13, key: "bed", action: "Отдохнуть до рассвета" },
+      { x: 3058, y: -32, key: "chest", action: "Расширить заплечный мешок" },
+      { x: 3114, y: -27, key: "rack", action: "Усилить топор и меч" },
+      { x: 3060, y: 59, key: "mat", action: "Выйти во двор" },
     ],
   },
   crypt: {
-    x: 1450,
+    x: 4450,
     name: "Подземный бункер",
     props: [
-      { x: 1450, y: -30, key: "loot", action: "Обыскать тайник" },
-      { x: 1450, y: 59, key: "exitDoor", action: "Вернуться к руинам" },
+      { x: 4450, y: -30, key: "loot", action: "Обыскать тайник" },
+      { x: 4450, y: 59, key: "exitDoor", action: "Вернуться к руинам" },
     ],
   },
 };

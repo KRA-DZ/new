@@ -425,3 +425,56 @@ p {
   gap: 10px;
   width: 144px;
 }
+#stock {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  font-size: 21px;
+  pointer-events: auto;
+}
+#stock div {
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+}
+#stock img {
+  height: 20px;
+  max-width: 35px;
+}
+#stock div:nth-child(4) {
+  border: none;
+}
+#dialog label {
+  display: grid;
+  grid-template-columns: 90px 1fr 58px;
+  align-items: center;
+  text-align: left;
+  margin: 12px 0;
+  font-size: 18px;
+}
+#dialog input {
+  width: 100%;
+  accent-color: #ffc152;
+}
+#dialog label b {
+  text-align: right;
+}
+#dialog button {
+  align-items: center;
+  text-align: left;
+}
+#dialog button b {
+  text-align: right;
+  max-width: 60%;
+}
+#dialog canvas {
+  cursor: crosshair;
+}
+#waypoint:not(:empty) {
+  position: absolute;
+  right: var(--margin);
+  top: calc(var(--margin) + 77px);
+  background: #21192cde;
+  color: #80fff6;
+  padding: 6px 12px;
+  border-radius: 4px;
+}

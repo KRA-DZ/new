@@ -11,6 +11,24 @@ export function load(s: Phaser.Scene) {
   const png = (name: string, path: string) =>
     s.load.image(name, "/assets/" + path + ".png");
   const city = {
+    brickSheet: "Tiles/Brick-Wall_TileSet",
+    roofSheet: "Tiles/Roof_TileSet",
+    wireSheet: "Tiles/Wire-Fence/Wire-Fence_TileSet",
+    broken: "Objects/Windows/Window_7_broken_gray",
+    ajar: "Objects/Buildings/Door_2_Ajar_Beige",
+    vent: "Objects/Buildings/HVAC",
+    hole: "Objects/Buildings/Roof-hole_1_Gray",
+    fridge: "Objects/Refrigerator",
+    cart: "Objects/Shopping-cart",
+    vending: "Objects/Vending-machine_Blue",
+    bench: "Objects/Bench_1_down",
+    tires: "Objects/2-Tires_Grass_Bleak-Yellow",
+    hydrant: "Objects/Hydrant_1_red",
+    stopSign: "Objects/Stop-sign_Down_1",
+    trash: "Objects/Trash-bag_1",
+    traffic: "Objects/Traffic-cone",
+    debris: "Objects/Cardboard_1",
+    litter: "Objects/Gray-brick_Debris",
     pavement: "Tiles/Background_Bleak-Yellow_TileSet",
     rubble: "Objects/Buildings/Destroyed-wall_not-corner",
     bricks: "Objects/Buildings/Brick-wall_1_Lying",
@@ -23,6 +41,7 @@ export function load(s: Phaser.Scene) {
     exitDoor: "Objects/Buildings/Door_5_Rusty_Metal",
   };
   Object.entries(city).forEach(([key, path]) => png(key, post + path));
+  png("fungi", ss + "Elements/Plants/spr_deco_mushroom_red_01_strip4");
   png("oak", pc + "Props/Static/Trees/Model_01/Size_03");
   png("pine", pc + "Props/Static/Trees/Model_02/Size_03");
   png("bush", pc + "Props/Static/Vegetation");
@@ -121,6 +140,96 @@ export function paint(s: Phaser.Scene) {
     cut("flame" + i, "fire", i * 32, 0, 32, 48);
     cut("shrub" + i, "bush", 48 * i, 64, 48, 32);
   }
+  cut("mushroom", "fungi", 0, 0, 16, 16);
+  art("berries", 22, 14, ({ box, oval }) => {
+    for (const x of [6, 11, 16]) {
+      oval(x, 8, 5, 5, "#294236");
+      oval(x, 6, 5, 4, "#527d39");
+      oval(x, 4, 4, 2, "#92ac43");
+      for (const y of [5, 9]) {
+        box(x + (y % 3) - 2, y, 3, 3, "#a42d4a");
+        box(x + (y % 3) - 2, y, 2, 1, "#ff7862");
+      }
+    }
+  });
+  art("wire", 32, 23, ({ line }, c) => {
+    c.drawImage(src("wireSheet"), 0, 0, 32, 16, 0, 7, 32, 16);
+    for (let i = 0; i < 32; i += 6) {
+      line(i, 0, i + 5, 7, "#362b39");
+      line(i, 6, i + 5, 1, "#928686");
+    }
+    line(0, 4, 31, 4, ink);
+  });
+  art("locker", 15, 26, ({ box }) => {
+    box(0, 0, 15, 26, ink);
+    box(1, 1, 13, 23, "#494652");
+    box(2, 2, 11, 20, "#859084");
+    for (let y = 4; y < 10; y += 2) box(4, y, 7, 1, "#3d4044");
+    box(3, 13, 2, 3, ink);
+    box(2, 21, 4, 2, "#975640");
+  });
+  art("shelf", 34, 25, ({ box }) => {
+    box(0, 0, 34, 25, ink);
+    for (let y = 0; y < 25; y += 8) {
+      box(1, y, 32, 2, "#bc8b62");
+      if (y < 20)
+        for (let x = 2; x < 30; x += 5)
+          if (r() < 0.7) {
+            box(x, y + 3, 4, 5, r() < 0.5 ? "#71888a" : "#b95844");
+            box(x, y + 5, 4, 1, "#e3cf92");
+          }
+    }
+  });
+  art("glint", 9, 9, ({ box }) => {
+    box(3, 0, 3, 9, ink);
+    box(0, 3, 9, 3, ink);
+    box(4, 1, 1, 7, "#ffdd77");
+    box(1, 4, 7, 1, "#ffdd77");
+    box(3, 3, 3, 3, "#ffffda");
+  });
+  art("scrap", 16, 16, ({ box, line }) => {
+    for (const y of [9, 5, 1]) {
+      box(y / 2, y, 11, 6, ink);
+      box(y / 2 + 1, y + 1, 9, 4, "#968798");
+      line(y / 2 + 1, y + 1, y / 2 + 9, y + 1, "#e8cabb");
+    }
+  });
+  art("parts", 16, 16, ({ box }) => {
+    for (let i = 2; i < 15; i += 3) {
+      box(i, 1, 1, 14, "#edb75f");
+      box(1, i, 14, 1, "#edb75f");
+    }
+    box(2, 2, 12, 12, ink);
+    box(3, 3, 10, 10, "#369b91");
+    box(5, 5, 6, 6, "#183453");
+    box(6, 6, 4, 2, "#a3eece");
+  });
+  art("generator", 26, 22, ({ box }) => {
+    box(0, 4, 26, 18, ink);
+    box(1, 5, 24, 14, "#bb793b");
+    box(2, 7, 22, 10, "#4d4957");
+    box(4, 0, 4, 6, ink);
+    for (let i = 0; i < 4; i++) box(4 + 3 * i, 9, 2, 6, ink);
+    box(18, 9, 4, 3, "#82f0c3");
+  });
+  art("turret", 22, 30, ({ box, oval }) => {
+    box(5, 11, 12, 19, ink);
+    box(7, 11, 8, 18, "#686272");
+    oval(11, 10, 10, 7, ink);
+    oval(11, 8, 8, 5, "#847b78");
+    box(9, 8, 5, 12, ink);
+    box(10, 9, 2, 9, "#b6b0a7");
+    box(5, 8, 3, 2, "#ff6149");
+  });
+  art("flood", 20, 42, ({ box }) => {
+    box(8, 10, 5, 32, ink);
+    box(9, 12, 2, 28, "#827683");
+    box(0, 0, 20, 13, ink);
+    for (const x of [2, 11]) {
+      box(x, 2, 7, 8, "#e39e60");
+      box(x, 2, 7, 6, "#fff4be");
+    }
+  });
   cut("stump", "pine", 112, 144, 16, 16);
   cut("statue", "stone", 444, 18, 44, 76);
   cut("pillar", "stone", 350, 171, 36, 82);
@@ -850,4 +959,119 @@ export function plotSign(scene: Phaser.Scene, name: string) {
   });
   scene.textures.addCanvas(key, c.canvas);
   return key;
+}
+
+// Front door is the origin of each 224 × 144 street building.
+export function cityHouse(s: Phaser.Scene, index: number, title: string) {
+  const img = (k: string) =>
+    s.textures.get(k).getSourceImage() as HTMLImageElement;
+  const r = random(700 + index),
+    floor = canvas(224, 144),
+    roof = canvas(224, 160);
+  const { box, line } = brushes(floor);
+  box(0, 0, 224, 144, ink);
+  for (let y = 16; y < 140; y += 8)
+    for (let x = 4; x < 220; x += 12) {
+      box(x, y, 12, 8, "#514653");
+      box(
+        x,
+        y,
+        11,
+        7,
+        x < 83
+          ? r() < 0.4
+            ? "#857273"
+            : "#907f78"
+          : r() < 0.25
+            ? "#605c65"
+            : "#696772",
+      );
+    }
+  for (let x = 0; x < 224; x += 16)
+    floor.drawImage(img("brickSheet"), 48, 32, 16, 16, x, 1, 16, 16);
+  for (const x of [0, 218]) {
+    box(x, 0, 6, 144, "#392c3b");
+    line(x + 2, 1, x + 2, 143, "#976659", 2);
+  }
+  for (const [x, w] of [
+    [0, 98],
+    [126, 98],
+  ]) {
+    box(x, 135, w, 9, ink);
+    box(x + 1, 136, w - 2, 3, "#a36e61");
+  }
+  for (const [y, h] of [
+    [0, 54],
+    [88, 48],
+  ]) {
+    box(76, y, 8, h, ink);
+    box(77, y, 5, h - 2, "#a76151");
+    box(78, y, 2, h - 2, "#d39372");
+  }
+  for (let i = 0; i < 6; i++)
+    floor.drawImage(
+      img(i % 2 ? "debris" : "trash"),
+      Math.floor(r() * 204),
+      Math.floor(20 + r() * 105),
+    );
+  box(99, 128, 26, 12, "#4b3438");
+  box(101, 130, 22, 4, "#9d6248");
+  const accent = [
+    "#45827e",
+    "#ad6943",
+    "#737793",
+    "#8f4646",
+    "#52745e",
+    "#9a783b",
+  ][index];
+  const b = brushes(roof);
+  b.box(0, 0, 224, 160, ink);
+  for (let x = 0; x < 224; x += 16) {
+    for (let y = 0; y < 128; y += 16)
+      roof.drawImage(
+        img("roofSheet"),
+        (index % 2) * 128 + 16,
+        16,
+        16,
+        16,
+        x,
+        y,
+        16,
+        16,
+      );
+    for (const y of [128, 144])
+      roof.drawImage(img("brickSheet"), 48, 32, 16, 16, x, y, 16, 16);
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = Math.floor(r() * 200),
+      y = Math.floor(r() * 110);
+    roof.drawImage(img(i % 3 ? "hole" : "litter"), x, y);
+  }
+  for (const x of [16, 176])
+    roof.drawImage(img("vent"), x, 22 + 10 * (index % 3));
+  for (const x of [0, 222]) b.box(x, 0, 2, 160, ink);
+  for (const y of [0, 58, 122]) {
+    b.box(0, y, 224, 6, ink);
+    b.box(2, y + 1, 220, 3, accent);
+    b.box(2, y + 1, 220, 1, "#e0c296");
+  }
+  for (const x of [15, 45, 75, 136, 166, 196]) {
+    b.box(x - 2, 135, 17, 18, ink);
+    roof.drawImage(img("broken"), x, 136);
+    b.box(x - 3, 152, 19, 2, "#bd886f");
+    if ((x + index) % 4 === 0) b.line(x - 2, 147, x + 14, 139, "#ae734a", 3);
+  }
+  b.box(98, 132, 28, 28, "#201b2b");
+  roof.drawImage(img("ajar"), 98, 133);
+  b.box(76, 110, 72, 19, ink);
+  b.box(78, 112, 68, 15, accent);
+  roof.font = '11px "Pixelify Sans", monospace';
+  roof.textAlign = "center";
+  roof.fillStyle = "#ffefbb";
+  roof.fillText(title.toUpperCase(), 112, 123, 64);
+  for (const [layer, c] of [
+    ["floor", floor],
+    ["roof", roof],
+  ] as const)
+    s.textures.addCanvas(layer + index, c.canvas);
 }
