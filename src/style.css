@@ -1,4 +1,4 @@
-@import "@fontsource/jersey-10/latin-400.css";
+@import "@fontsource/pixelify-sans/400.css";
 * {
   box-sizing: border-box;
   user-select: none;
@@ -9,7 +9,7 @@ body {
   background: #182230;
   color: #ffefc6;
   font:
-    24px/1 "Jersey 10",
+    20px/1.1 "Pixelify Sans",
     monospace;
   text-shadow: 0 2px #1a101a;
 }
@@ -358,4 +358,32 @@ p {
   color: #80deff;
   padding: 5px 14px;
   border-radius: 4px;
+}
+
+#tip,
+#notice {
+  white-space: normal;
+  text-align: center;
+  width: max-content;
+  max-width: 90vw;
+}
+#task {
+  font-size: 17px;
+}
+#goal {
+  font-size: 21px;
+}
+#dialog button {
+  font-size: 17px;
+  gap: 12px;
+}
+#dialog p {
+  font-size: 17px;
+}
+#dialog h1 {
+  font-size: 32px;
+}
+#day .row {
+  gap: 10px;
+  width: 144px;
 }

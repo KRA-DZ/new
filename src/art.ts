@@ -10,6 +10,19 @@ export const poses = { idle: 9, run: 8, axe: 10, carry: 8, hamering: 23 };
 export function load(s: Phaser.Scene) {
   const png = (name: string, path: string) =>
     s.load.image(name, "/assets/" + path + ".png");
+  const city = {
+    pavement: "Tiles/Background_Bleak-Yellow_TileSet",
+    rubble: "Objects/Buildings/Destroyed-wall_not-corner",
+    bricks: "Objects/Buildings/Brick-wall_1_Lying",
+    rustcar: "Objects/Vehicles/Rust/Car_1_Rust/Car_1_Rust_Blue",
+    wreck: "Objects/Vehicles/Rust/Car_1_Rust/Car_1_Rust_Red",
+    barrelRust: "Objects/Barrel_rust_red_1",
+    streetlamp: "Objects/Street-Light_1_Side",
+    loot: "Objects/Pickable/Ammo-crate_Green",
+    hatch: "Objects/Buildings/Hatch_1_Closed",
+    exitDoor: "Objects/Buildings/Door_5_Rusty_Metal",
+  };
+  Object.entries(city).forEach(([key, path]) => png(key, post + path));
   png("oak", pc + "Props/Static/Trees/Model_01/Size_03");
   png("pine", pc + "Props/Static/Trees/Model_02/Size_03");
   png("bush", pc + "Props/Static/Vegetation");
@@ -139,6 +152,72 @@ export function paint(s: Phaser.Scene) {
       c.fillStyle = "#1f1026";
       c.fillRect(0, 0, 64, 64);
     });
+  art("plot", 74, 34, ({ box, line }) => {
+    box(2, 4, 70, 28, "#654537");
+    for (let x = 4; x < 70; x += 8) {
+      box(x, 6, 7, 24, "#a9784b");
+      box(x, 6, 1, 24, "#d29e63");
+    }
+    for (const x of [2, 66])
+      for (const y of [2, 23]) {
+        box(x, y, 6, 10, "#432c2e");
+        box(x + 1, y + 1, 4, 7, "#e1b06b");
+      }
+    line(31, 16, 43, 16, "#ffda84", 2);
+    line(37, 10, 37, 22, "#ffda84", 2);
+  });
+  art("stakes", 16, 13, ({ box, line }) => {
+    line(0, 9, 15, 9, "#886043", 2);
+    for (const x of [2, 12]) {
+      box(x, 3, 3, 10, "#563730");
+      box(x, 2, 2, 9, "#d1a26a");
+    }
+  });
+  art("trim2", 28, 24, ({ box }) => {
+    box(1, 1, 26, 21, "#422b32");
+    box(2, 2, 24, 18, "#966332");
+    box(4, 4, 20, 14, "#d69d42");
+    box(8, 7, 12, 8, "#3d3c48");
+    for (const x of [4, 22])
+      for (const y of [4, 16]) box(x, y, 2, 2, "#ffe7a4");
+  });
+  art("trim3", 28, 30, ({ box, line }) => {
+    box(2, 2, 24, 26, "#302630");
+    box(4, 4, 20, 22, "#8d8278");
+    box(6, 6, 16, 18, "#bf9e68");
+    box(9, 8, 10, 12, "#41636a");
+    line(10, 17, 17, 10, "#ffdf89", 2);
+    line(10, 10, 17, 17, "#ffdf89", 2);
+    for (const x of [5, 21])
+      for (const y of [5, 23]) box(x, y, 2, 2, "#f7d793");
+  });
+  art("bed", 36, 54, ({ box }) => {
+    box(0, 0, 36, 54, "#322730");
+    box(2, 2, 32, 49, "#a16a42");
+    box(4, 8, 28, 37, "#e5bf88");
+    box(7, 10, 22, 10, "#fce5b5");
+    box(4, 23, 28, 24, "#a44144");
+    box(4, 23, 28, 4, "#e39160");
+    box(6, 43, 24, 2, "#d87254");
+    box(2, 49, 32, 3, "#d29053");
+  });
+  art("chest", 38, 27, ({ box }) => {
+    box(0, 0, 38, 27, "#312330");
+    box(2, 2, 34, 23, "#85513a");
+    box(3, 3, 32, 8, "#c28b56");
+    box(2, 12, 34, 2, "#33262d");
+    box(16, 10, 6, 10, "#e9b65c");
+    box(18, 13, 2, 4, "#47313a");
+  });
+  art("rack", 54, 43, ({ box, line }) => {
+    box(0, 0, 54, 43, "#30252a");
+    box(3, 3, 48, 36, "#80563d");
+    for (let x = 6; x < 50; x += 10) box(x, 4, 1, 31, "#ae7646");
+    for (const x of [9, 30]) {
+      line(x, 31, x + 13, 9, "#c8d5db", 3);
+      line(x + 3, 19, x + 11, 25, "#edc16a", 2);
+    }
+  });
   art("shade", 48, 14, ({ oval }) => {
     oval(24, 7, 23, 6, "#16263d42");
     oval(24, 8, 17, 4, "#13223348");

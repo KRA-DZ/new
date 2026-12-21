@@ -6,18 +6,20 @@ export const bridge = (y: number) =>
   Math.abs(y - 15) < 19 || Math.abs(y + 260) < 19 || Math.abs(y - 287) < 19;
 export const wet = (x: number, y: number) =>
   Math.abs(x - river(y)) < 36 && !bridge(y);
+export const isCity = (x: number, y: number) =>
+  y > 180 + Math.sin(x / 55) * 9 && x > -235;
 export const region = (x: number, y: number) =>
-  x > 340
-    ? "Ashen Ruins"
-    : x > 165
-      ? "Willow River"
-      : y < -170
-        ? "Hollow Pines"
-        : x < -195
-          ? "Amber Wilds"
-          : y > 163
-            ? "Briar Outpost"
-            : "Ember Camp";
+  isCity(x, y)
+    ? "Разрушенный город"
+    : x > 340
+      ? "Пепельные руины"
+      : x > 165
+        ? "Ивовая река"
+        : y < -170
+          ? "Глухие сосны"
+          : x < -195
+            ? "Янтарный лес"
+            : "Угольный лагерь";
 const path = (x: number, y: number) =>
   Math.min(
     Math.abs(y - 11 - 8 * Math.sin(x / 35)) - 13,
@@ -106,6 +108,36 @@ export function ground(scene: Phaser.Scene) {
       box(u, v, 1, 1, "#ee9219");
     }
   }
+  const pavement = scene.textures
+    .get("pavement")
+    .getSourceImage() as HTMLImageElement;
+  for (let y = 176; y < 600; y += 16)
+    for (let x = -232; x < 750; x += 16) {
+      if (!isCity(x, y)) continue;
+      const road =
+        Math.abs(x + 12) < 34 ||
+        Math.abs(y - 310) < 28 ||
+        Math.abs(x - 365) < 24;
+      const cell = road
+        ? r() < 0.86
+          ? [80, 128]
+          : [80, 144]
+        : [
+            [0, 0],
+            [0, 16],
+            [104, 0],
+            [0, 32],
+          ][Math.floor(r() * 4)];
+      box(x, y, 16, 16, road ? "#56515b" : "#685a51");
+      c.drawImage(pavement, cell[0], cell[1], 16, 16, x, y, 16, 16);
+      if (road && r() < 0.09) {
+        line(x + 3, y + 1, x + 5, y + 5, "#37343a");
+        line(x + 5, y + 5, x + 11, y + 8, "#37343a");
+        line(x + 11, y + 8, x + 13, y + 15, "#37343a");
+      }
+    }
+  for (let y = 218; y < 600; y += 28) box(-13, y, 2, 10, "#ad9c76");
+  for (let x = -220; x < 730; x += 26) box(x, 309, 10, 2, "#ac9c76");
   for (let y = -600; y < 600; y++) {
     let x = river(y),
       width = 38 + 2 * Math.sin(y / 8) + r() * 2;
@@ -154,11 +186,12 @@ export const stations = [
   { x: 104, y: -33, key: "mill" },
   { x: 0, y: -30, key: "pit" },
   { x: 109, y: 72, key: "shop" },
+  { x: 4, y: 100, key: "walls" },
 ];
 export const lairs = [
-  { x: -455, y: 26, key: "orc", title: "Briar King" },
-  { x: 480, y: -25, key: "bones", title: "Stone Warden" },
-  { x: 0, y: -355, key: "dead", title: "The Husk" },
+  { x: -455, y: 26, key: "orc", title: "Терновый король" },
+  { x: 480, y: -25, key: "bones", title: "Каменный страж" },
+  { x: 0, y: -355, key: "dead", title: "Пустая оболочка" },
 ];
 export type Tree = Spot & {
   pic: Phaser.GameObjects.Image;
@@ -176,51 +209,60 @@ export function populate(s: Phaser.Scene) {
       .setDepth(-1500);
     return s.add.image(x, y, k).setOrigin(0.5, 1).setDepth(y);
   }
-  for (const { x, y, key } of stations)
-    put(x, y, key, key === "pit" ? 1 : key === "shop" ? 1.7 : 2.35);
-  for (let i = -3; i <= 3; i++)
-    for (let j of [-1, 1]) {
-      if (i > 0) put(480 + j * 77, -144 + i * 40, "pillar", 0.7);
-      if (i !== 0) put(i * 32, 325 + j * 22, "wall", 0.48);
-    }
+  put(0, -30, "pit");
+  for (let i = 0; i < 4; i++)
+    for (const side of [-1, 1])
+      put(480 + side * 77, -144 + i * 40, "pillar", 0.7);
   put(480, 13, "rune", 2).setDepth(-1450);
   put(414, 11, "statue");
   put(548, 11, "statue");
-  for (let x of [-58, 58]) {
-    put(x, 306, "lamp");
-    put(x, 297, "crate", 0.5);
-  }
-  put(0, 305, "house", 2);
-  for (let y of [15, -260, 287]) {
+  put(crypt.x, crypt.y, "hatch", 1.3);
+  for (const y of [15, -260, 287]) {
     put(river(y) - 52, y - 16, "lamp", 0.45);
     put(river(y) + 52, y + 16, "lamp", 0.45);
   }
-  for (let [x, y] of [
-    [-164, -32],
-    [-144, -27],
-    [55, -28],
-    [141, 74],
-    [-122, 56],
-    [-142, 58],
-    [67, 67],
-  ])
-    put(x, y, "crate", 0.51);
-  put(-65, 58, "sign", 0.6);
-  for (let [x, y] of [
-    [-76, -21],
-    [152, -25],
-    [73, 77],
-    [-130, 64],
-  ]) {
-    put(x, y, "lamp", 0.4);
-    s.add
-      .image(x + 3, y - 21, "glow")
-      .setScale(0.42)
-      .setDepth(y + 0.5);
-  }
-  for (let i = 0; i < 3; i++) {
-    put(142, -23 - i * 6, "log", 0.48);
-    put(-144, 64 - i * 5, "log", 0.45);
+  const obstacles = [];
+  for (const [x, y, key] of [
+    [-105, 231, "wreck"],
+    [78, 255, "rustcar"],
+    [115, 333, "wreck"],
+    [-139, 382, "rustcar"],
+    [380, 330, "rustcar"],
+    [455, 412, "wreck"],
+    [304, 451, "rustcar"],
+    [-155, 210, "rubble"],
+    [-111, 210, "rubble"],
+    [-68, 210, "rubble"],
+    [55, 275, "rubble"],
+    [97, 275, "rubble"],
+    [136, 275, "rubble"],
+    [-177, 365, "bricks"],
+    [-75, 376, "bricks"],
+    [427, 376, "rubble"],
+    [474, 376, "rubble"],
+    [324, 355, "bricks"],
+    [310, 415, "rubble"],
+    [345, 415, "rubble"],
+    [-65, 307, "reinforced"],
+    [43, 313, "reinforced"],
+    [410, 316, "reinforced"],
+    [-41, 228, "streetlamp"],
+    [34, 334, "streetlamp"],
+    [336, 297, "streetlamp"],
+    [400, 402, "streetlamp"],
+    [-154, 397, "barrelRust"],
+    [-143, 392, "barrelRust"],
+    [143, 340, "barrelRust"],
+    [450, 395, "barrelRust"],
+  ] as const) {
+    const pic = put(x, y, key);
+    if (key !== "streetlamp")
+      obstacles.push({
+        x,
+        y,
+        half: pic.width * 0.44,
+        depth: Math.min(12, pic.height * 0.54),
+      });
   }
   const addTree = (x: number, y: number, kind: number) => {
     let pic = put(x, y, "tree" + kind, 1.12);
@@ -248,6 +290,8 @@ export function populate(s: Phaser.Scene) {
     let x = Math.round(r() * 1440 - 720),
       y = Math.round(r() * 1120 - 560);
     if (
+      isCity(x, y) ||
+      dist({ x, y }, crypt) < 55 ||
       (Math.abs(x) < 160 && y > -105 && y < 145) ||
       path(x, y) < 7 ||
       Math.abs(x - river(y)) < 49 ||
@@ -278,6 +322,8 @@ export function populate(s: Phaser.Scene) {
     let x = Math.round(r() * 1400 - 700),
       y = Math.round(r() * 1080 - 540);
     if (
+      isCity(x, y) ||
+      dist({ x, y }, crypt) < 55 ||
       path(x, y) < 17 ||
       Math.abs(x - river(y)) < 47 ||
       (Math.abs(x) < 161 && Math.abs(y) < 90)
@@ -285,5 +331,77 @@ export function populate(s: Phaser.Scene) {
       continue;
     put(x, y, "shrub" + (x < -230 ? 2 : 0), 0.9);
   }
-  return { trees, put };
+  return { trees, put, obstacles };
+}
+
+export const crypt = { x: 434, y: -84 };
+export const caches = [
+  { x: -120, y: 253 },
+  { x: 117, y: 351 },
+  { x: 460, y: 393 },
+];
+export const rooms = {
+  house: {
+    x: 1060,
+    name: "Штаб лагеря",
+    props: [
+      { x: 1004, y: -13, key: "bed", action: "Отдохнуть до рассвета" },
+      { x: 1058, y: -32, key: "chest", action: "Расширить заплечный мешок" },
+      { x: 1114, y: -27, key: "rack", action: "Усилить топор и меч" },
+      { x: 1060, y: 59, key: "exitDoor", action: "Выйти из штаба" },
+    ],
+  },
+  crypt: {
+    x: 1450,
+    name: "Подземный бункер",
+    props: [
+      { x: 1450, y: -30, key: "loot", action: "Обыскать тайник" },
+      { x: 1450, y: 59, key: "exitDoor", action: "Вернуться к руинам" },
+    ],
+  },
+};
+export type Room = keyof typeof rooms;
+export function interiors(scene: Phaser.Scene) {
+  for (const [key, room] of Object.entries(rooms)) {
+    const c = canvas(180, 130),
+      { box, line } = brushes(c);
+    const wooden = key === "house",
+      r = random(71);
+    box(0, 0, 180, 130, "#211c27");
+    box(3, 3, 174, 124, wooden ? "#624033" : "#494851");
+    for (let y = 26; y < 123; y += 8)
+      for (let x = 6; x < 174; x += 28) {
+        box(
+          x,
+          y,
+          27,
+          7,
+          wooden
+            ? r() < 0.5
+              ? "#986740"
+              : "#a47549"
+            : r() < 0.5
+              ? "#63616b"
+              : "#716c72",
+        );
+        line(x, y, x + 26, y, wooden ? "#c38b53" : "#8a8589");
+      }
+    for (let x = 8; x < 177; x += 12)
+      box(x, 5, 10, 17, wooden ? "#9f633c" : "#717279");
+    box(6, 23, 168, 4, wooden ? "#db9e60" : "#afa5a0");
+    box(70, 49, 40, 59, wooden ? "#773e45" : "#555356");
+    box(74, 54, 32, 49, wooden ? "#a25948" : "#726269");
+    scene.textures.addCanvas("room-" + key, c.canvas);
+    scene.add.image(room.x, 0, "room-" + key).setDepth(-3000);
+    for (const prop of room.props) {
+      scene.add
+        .image(prop.x, prop.y, prop.key)
+        .setOrigin(0.5, 1)
+        .setDepth(prop.y);
+    }
+    for (const x of [room.x - 76, room.x + 76]) {
+      scene.add.image(x, -40, "lamp").setOrigin(0.5, 1).setDepth(-40);
+      scene.add.image(x, -61, "glow").setScale(0.53).setDepth(-30);
+    }
+  }
 }
