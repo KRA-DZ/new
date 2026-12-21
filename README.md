@@ -21,4 +21,4 @@
 
 ## Графика
 
-Использованы поставляемые с проектом наборы Pixel Crawler (Anokolisa), Sunnyside (DanielDiggle), Pixel Art Top Down (Cainos) и PostApocalypse (TheLazyStone). Дополнительные спрайты и элементы интерфейса рисуются в `src/art.ts`. Шрифт Pixelify Sans загружается локально через Fontsource.
+Использованы поставляемые с проектом наборы Pixel Crawler (Anokolisa), Sunnyside (DanielDiggle), Pixel Art Top Down (Cainos) и PostApocalypse (TheLazyStone). Дополнительные спрайты и элементы интерфейса рисуются в `src/art.ts`. Файлы шрифта Pixelify Sans и его лицензия находятся в `public/fonts/pixelify-sans/`.
