@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { brushes, canvas, random } from "./art";
+import { brushes, canvas, random, paintPlateau } from "./art";
 export const river = (y: number) =>
   235 + Math.sin(y / 76) * 30 + Math.cos(y / 36) * 12;
 export const bridge = (y: number) =>
@@ -9,17 +9,19 @@ export const wet = (x: number, y: number) =>
 export const isCity = (x: number, y: number) =>
   y > 180 + Math.sin(x / 55) * 9 && x > -235;
 export const region = (x: number, y: number) =>
-  isCity(x, y)
-    ? "Разрушенный город"
-    : x > 340
-      ? "Пепельные руины"
-      : x > 165
-        ? "Ивовая река"
-        : y < -170
-          ? "Глухие сосны"
-          : x < -195
-            ? "Янтарный лес"
-            : "Угольный лагерь";
+  onPlateau(x, y)
+    ? "Скалистое плато"
+    : isCity(x, y)
+      ? "Разрушенный город"
+      : x > 340
+        ? "Пепельные руины"
+        : x > 165
+          ? "Ивовая река"
+          : y < -170
+            ? "Глухие сосны"
+            : x < -195
+              ? "Янтарный лес"
+              : "Угольный лагерь";
 const path = (x: number, y: number) =>
   Math.min(
     Math.abs(y - 11 - 8 * Math.sin(x / 35)) - 13,
@@ -108,6 +110,11 @@ export function ground(scene: Phaser.Scene) {
       box(u, v, 1, 1, "#ee9219");
     }
   }
+  for (let i = 0; i < 560; i++) {
+    const y = 14 + r() * 70;
+    const x = 150 - Math.max(0, y - 74) * 4 + r() * 16 - 8;
+    oval(x, y, 3, 2, r() < 0.25 ? "#dea35d" : "#edb96b");
+  }
   const pavement = scene.textures
     .get("pavement")
     .getSourceImage() as HTMLImageElement;
@@ -176,6 +183,7 @@ export function ground(scene: Phaser.Scene) {
         oval(x + i, y + j - 6, 3, 2, "#edb273");
       }
   }
+  for (const plateau of plateaus) paintPlateau(c, plateau.x, plateau.y);
   scene.textures.addCanvas("land", c.canvas);
   scene.add.image(0, 0, "land").setDepth(-3000);
 }
@@ -186,17 +194,156 @@ export const stations = [
   { x: 104, y: -33, key: "mill" },
   { x: 0, y: -30, key: "pit" },
   { x: 109, y: 72, key: "shop" },
-  { x: 4, y: 100, key: "walls" },
+  { x: 4, y: 90, key: "walls" },
+  { x: -103, y: 72, key: "hut" },
 ];
 export const lairs = [
   { x: -455, y: 26, key: "orc", title: "Терновый король" },
   { x: 480, y: -25, key: "bones", title: "Каменный страж" },
   { x: 0, y: -355, key: "dead", title: "Пустая оболочка" },
 ];
+const plateaus = [lairs[0], lairs[2]];
+const onPlateau = (x: number, y: number) =>
+  plateaus.some((p) => Math.abs(p.x - x) < 106 && y > p.y - 73 && y < p.y + 95);
+export type Collider = Spot & { half: number; depth: number; solid: boolean };
+export function collider(
+  x: number,
+  y: number,
+  half: number,
+  depth: number,
+  solid = true,
+): Collider {
+  return { x, y, half, depth, solid };
+}
+export function overlaps(rect: Collider, x: number, y: number) {
+  return (
+    rect.solid &&
+    Math.abs(rect.x - x) < rect.half &&
+    y < rect.y &&
+    y > rect.y - rect.depth
+  );
+}
+export function fixture(a: (typeof stations)[number]) {
+  const half = a.key === "pit" ? 15 : a.key === "shop" ? 32 : 43;
+  return collider(a.x, a.y, half, a.key === "pit" ? 12 : 32, a.key === "pit");
+}
+// Project onto exposed faces. At overlapping corners the closest point can be
+// the intersection of one horizontal and one vertical edge.
+export function unstick(actor: Spot, rects: Collider[]) {
+  if (!rects.some((a) => overlaps(a, actor.x, actor.y))) return;
+  const nearby = rects.filter(
+    (a) =>
+      a.solid &&
+      Math.abs(actor.x - a.x) < a.half + 96 &&
+      actor.y > a.y - a.depth - 96 &&
+      actor.y < a.y + 96,
+  );
+  const xs = [actor.x],
+    ys = [actor.y];
+  for (const a of nearby) {
+    xs.push(a.x - a.half, a.x + a.half);
+    ys.push(a.y - a.depth, a.y);
+  }
+  let best = Infinity,
+    escape: Spot | undefined;
+  for (const x of xs)
+    for (const y of ys) {
+      const d = (actor.x - x) ** 2 + (actor.y - y) ** 2;
+      if (
+        d >= best ||
+        wet(x, y) ||
+        Math.abs(x) >= 650 ||
+        Math.abs(y) >= 490 ||
+        nearby.some((a) => overlaps(a, x, y))
+      )
+        continue;
+      best = d;
+      escape = { x, y };
+    }
+  if (escape) {
+    actor.x = escape.x;
+    actor.y = escape.y;
+  }
+}
+// Four openings line up with the paths out of camp.
+export function fenceLayout() {
+  const panels: { x: number; y: number; side: boolean }[] = [],
+    posts: Spot[] = [],
+    walls: Collider[] = [];
+  for (const dir of [-1, 1]) {
+    const y = dir === 1 ? 122 : -101;
+    for (const sign of [-1, 1]) {
+      const x = sign * 164;
+      for (let i = 0; i < 9; i++)
+        panels.push({ x: sign * (28 + i * 16), y, side: false });
+      walls.push(collider(sign * 93, y, 74, 9, false));
+      posts.push({ x: sign * 20, y });
+      const start = dir === 1 ? 42 : -101;
+      for (let j = start; j <= start + 88; j += 16)
+        panels.push({ x, y: j, side: true });
+      walls.push(collider(x, start + 86, 6, 104, false));
+      posts.push({ x, y: dir === 1 ? 42 : -14 });
+    }
+  }
+  return { panels, posts, walls };
+}
+export function cliffWalls() {
+  const walls: Collider[] = [];
+  for (const { x, y } of plateaus) {
+    walls.push(collider(x - 2, y - 64, 102, 9));
+    for (const sign of [-1, 1]) {
+      walls.push(collider(x - 2 + sign * 99, y + 95, 6, 168));
+      walls.push(collider(x + sign * 61, y + 95, 44, 47));
+    }
+  }
+  return walls;
+}
+// Jobs change rarely. Search the camp grid only on assignment or when new walls go up.
+export function campRoute(
+  start: Spot,
+  target: Spot,
+  rects: Collider[],
+): Spot[] {
+  const local = rects.filter(
+    (a) => a.solid && Math.abs(a.x) < 300 && Math.abs(a.y) < 255,
+  );
+  const blocked = (x: number, y: number) =>
+    wet(x, y) || local.some((a) => overlaps(a, x, y));
+  type Node = Spot & { parent?: Node };
+  const queue: Node[] = [{ x: start.x, y: start.y }];
+  const visited = new Set<number>();
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+    if (dist(current, target) < 6) {
+      const route = [target];
+      let node: Node | undefined = current;
+      while (node.parent) {
+        route.push(node);
+        node = node.parent;
+      }
+      return route.reverse();
+    }
+    for (const [dx, dy] of [
+      [8, 0],
+      [-8, 0],
+      [0, 8],
+      [0, -8],
+    ]) {
+      const x = current.x + dx,
+        y = current.y + dy;
+      const id = Math.round(x) + 1024 * Math.round(y);
+      if (visited.has(id) || Math.abs(x) > 284 || Math.abs(y) > 245) continue;
+      visited.add(id);
+      if (!blocked(x, y)) queue.push({ x, y, parent: current });
+    }
+  }
+  return [];
+}
 export type Tree = Spot & {
   pic: Phaser.GameObjects.Image;
   hp: number;
   kind: number;
+  trunk: Collider;
   respawn: number;
 };
 export function populate(s: Phaser.Scene) {
@@ -258,6 +405,7 @@ export function populate(s: Phaser.Scene) {
     const pic = put(x, y, key);
     if (key !== "streetlamp")
       obstacles.push({
+        solid: true,
         x,
         y,
         half: pic.width * 0.44,
@@ -266,24 +414,32 @@ export function populate(s: Phaser.Scene) {
   }
   const addTree = (x: number, y: number, kind: number) => {
     let pic = put(x, y, "tree" + kind, 1.12);
-    trees.push({ x, y, pic, hp: 3, kind, respawn: 0 });
+    trees.push({
+      x,
+      y,
+      pic,
+      hp: 3,
+      kind,
+      respawn: 0,
+      trunk: collider(x, y + 5, 7, 10),
+    });
   };
   for (let [x, y, k] of [
-    [-98, 73, 4],
-    [-173, 10, 1],
+    [-53, 61, 4],
+    [-194, -29, 1],
     [-179, 73, 0],
-    [-157, 94, 5],
-    [171, 34, 0],
+    [-188, 106, 5],
+    [195, 43, 0],
     [195, -7, 4],
     [181, 99, 5],
-    [-45, -82, 4],
+    [-41, -80, 4],
     [44, -81, 1],
-    [-12, -115, 6],
-    [23, -125, 4],
-    [-61, 147, 0],
-    [66, 163, 1],
-    [147, 154, 4],
-    [-120, 171, 2],
+    [-68, -138, 6],
+    [47, -140, 4],
+    [-83, 171, 0],
+    [84, 183, 1],
+    [153, 182, 4],
+    [-148, 181, 2],
   ])
     addTree(x, y, k);
   for (let i = 0; i < 2200; i++) {
@@ -291,8 +447,11 @@ export function populate(s: Phaser.Scene) {
       y = Math.round(r() * 1120 - 560);
     if (
       isCity(x, y) ||
+      plateaus.some(
+        (p) => Math.abs(p.x - x) < 125 && Math.abs(p.y - y) < 169,
+      ) ||
       dist({ x, y }, crypt) < 55 ||
-      (Math.abs(x) < 160 && y > -105 && y < 145) ||
+      (Math.abs(x) < 178 && y > -120 && y < 175) ||
       path(x, y) < 7 ||
       Math.abs(x - river(y)) < 49 ||
       lairs.some((l) => dist(l, { x, y }) < 95) ||
@@ -323,10 +482,13 @@ export function populate(s: Phaser.Scene) {
       y = Math.round(r() * 1080 - 540);
     if (
       isCity(x, y) ||
+      plateaus.some(
+        (p) => Math.abs(p.x - x) < 125 && Math.abs(p.y - y) < 169,
+      ) ||
       dist({ x, y }, crypt) < 55 ||
       path(x, y) < 17 ||
       Math.abs(x - river(y)) < 47 ||
-      (Math.abs(x) < 161 && Math.abs(y) < 90)
+      (Math.abs(x) < 176 && Math.abs(y) < 128)
     )
       continue;
     put(x, y, "shrub" + (x < -230 ? 2 : 0), 0.9);
@@ -343,12 +505,12 @@ export const caches = [
 export const rooms = {
   house: {
     x: 1060,
-    name: "Штаб лагеря",
+    name: "Главный дом",
     props: [
       { x: 1004, y: -13, key: "bed", action: "Отдохнуть до рассвета" },
       { x: 1058, y: -32, key: "chest", action: "Расширить заплечный мешок" },
       { x: 1114, y: -27, key: "rack", action: "Усилить топор и меч" },
-      { x: 1060, y: 59, key: "exitDoor", action: "Выйти из штаба" },
+      { x: 1060, y: 59, key: "mat", action: "Выйти во двор" },
     ],
   },
   crypt: {
@@ -391,6 +553,30 @@ export function interiors(scene: Phaser.Scene) {
     box(6, 23, 168, 4, wooden ? "#db9e60" : "#afa5a0");
     box(70, 49, 40, 59, wooden ? "#773e45" : "#555356");
     box(74, 54, 32, 49, wooden ? "#a25948" : "#726269");
+    if (wooden) {
+      for (const x of [18, 142]) {
+        box(x, 7, 19, 15, "#39273a");
+        box(x + 2, 9, 15, 11, "#ef9b4a");
+        box(x + 3, 10, 13, 9, "#ffe394");
+        box(x + 9, 8, 2, 13, "#604132");
+        box(x + 1, 14, 17, 2, "#604132");
+      }
+      for (const y of [55, 98])
+        for (let x = 78; x < 105; x += 6) box(x, y, 3, 2, "#e8b664");
+      for (const x of [14, 154]) {
+        box(x, 96, 12, 10, "#653c2d");
+        box(x - 1, 95, 14, 3, "#bf693b");
+        for (let i = 0; i < 6; i++)
+          line(
+            x + 6,
+            94,
+            x + r() * 14,
+            83 + r() * 8,
+            i % 2 ? "#7a9c46" : "#426443",
+            3,
+          );
+      }
+    }
     scene.textures.addCanvas("room-" + key, c.canvas);
     scene.add.image(room.x, 0, "room-" + key).setDepth(-3000);
     for (const prop of room.props) {

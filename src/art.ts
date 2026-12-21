@@ -6,7 +6,7 @@ export function random(seed: number) {
 const pc = "Pixel Crawler/Environment/",
   ss = "Sunnyside/Sunnyside_World_ASSET_PACK_V2.1/Sunnyside_World_Assets/",
   post = "PostApocalypse/";
-export const poses = { idle: 9, run: 8, axe: 10, carry: 8, hamering: 23 };
+const villagers = ["Peasant_A", "Tavern_A", "Tavern_B"];
 export function load(s: Phaser.Scene) {
   const png = (name: string, path: string) =>
     s.load.image(name, "/assets/" + path + ".png");
@@ -41,21 +41,21 @@ export function load(s: Phaser.Scene) {
     "Pixel Crawler/Entities/Mobs/Skeleton Crew/Skeleton - Warrior/Run/Run-Sheet",
   );
   png("sunny", ss + "Tileset/spr_tileset_sunnysideworld_16px");
-  for (const [pose, n] of Object.entries(poses))
-    for (const layer of ["base", "longhair", "bowlhair", "tools"]) {
+  villagers.forEach((v, i) => {
+    for (const pose of ["Idle", "Walk"]) {
       png(
-        layer + pose,
-        ss +
-          "Characters/Human/" +
-          (pose === "hamering" ? "HAMMERING" : pose.toUpperCase()) +
+        "citizen" + i + pose,
+        "Pixel Crawler/Entities/Npc's/Citizen_F/" +
+          v +
           "/" +
-          layer +
-          "_" +
           pose +
-          "_strip" +
-          n,
+          "/" +
+          pose +
+          (i ? "_Side" : "") +
+          "-Sheet",
       );
     }
+  });
 }
 export function canvas(w: number, h: number) {
   const el = document.createElement("canvas");
@@ -133,18 +133,47 @@ export function paint(s: Phaser.Scene) {
       const w = name === "dead" ? 16 : 64;
       cut(name + i, name, w * i, 0, w, name === "dead" ? 24 : 64);
     }
-  for (const [pose, n] of Object.entries(poses))
-    for (let i = 0; i < n; i++)
-      for (let v = 0; v < 2; v++) {
-        art("npc" + v + pose + i, 96, 64, (_, c) => {
-          for (const l of [
-            "base",
-            v ? "longhair" : "bowlhair",
-            ...(["hamering", "axe"].includes(pose) ? ["tools"] : []),
-          ])
-            c.drawImage(src(l + pose), i * 96, 0, 96, 64, 0, 0, 96, 64);
-        });
-      }
+  villagers.forEach((_, i) => {
+    for (const pose of ["Idle", "Walk"]) {
+      const base = "citizen" + i + pose;
+      for (let f = 0; f < (pose === "Idle" ? 4 : 6); f++)
+        cut(base + f, base, 64 * f + 16, 12, 32, 36);
+    }
+  });
+  art("mat", 40, 13, ({ box, line }) => {
+    box(0, 0, 40, 13, ink);
+    box(1, 1, 38, 11, "#773438");
+    box(3, 2, 34, 9, "#d9834c");
+    box(5, 3, 30, 7, "#984535");
+    for (let i = 0; i < 2; i++) {
+      line(15, 4 + i, 20, 7 + i, "#ffe59c");
+      line(20, 7 + i, 25, 4 + i, "#ffe59c");
+    }
+  });
+  art("gatePost", 10, 29, ({ box }) => {
+    box(0, 3, 10, 26, ink);
+    box(2, 4, 6, 24, "#804638");
+    box(3, 4, 2, 23, "#d59251");
+    for (const y of [6, 21]) box(1, y, 8, 3, "#485068");
+    box(1, 0, 8, 5, ink);
+    box(2, 1, 6, 3, "#edb75f");
+  });
+  art("fenceSide", 11, 26, ({ box }) => {
+    box(0, 0, 11, 26, ink);
+    box(1, 1, 9, 24, "#673733");
+    for (const y of [0, 8, 16]) {
+      box(1, y, 9, 7, "#965239");
+      box(1, y, 9, 2, "#f1ae61");
+      box(2, y + 2, 2, 5, "#c67841");
+    }
+  });
+  art("order", 25, 24, ({ box, line }) => {
+    box(1, 0, 23, 20, ink);
+    box(0, 1, 25, 18, ink);
+    box(2, 2, 21, 16, "#ffebba");
+    for (let i = 0; i < 5; i++) line(8 + i, 19 + i, 16 - i, 19 + i, ink);
+    for (let i = 0; i < 4; i++) line(9 + i, 18 + i, 15 - i, 18 + i, "#ffebba");
+  });
   for (let i = 0; i < 6; i++)
     art("hunter" + i, 64, 64, (_, c) => {
       c.drawImage(src("bones" + i), 0, 0);
@@ -163,15 +192,20 @@ export function paint(s: Phaser.Scene) {
         box(x, y, 6, 10, "#432c2e");
         box(x + 1, y + 1, 4, 7, "#e1b06b");
       }
+    for (let x = 6; x < 69; x += 8) {
+      box(x, 9, 2, 1, "#61382c");
+      box(x, 25, 2, 1, "#61382c");
+      box(x + 2, 12 + (x % 5), 1, 6, "#885232");
+      box(x + 3, 17 + (x % 4), 1, 4, "#ba8250");
+    }
+    for (const y of [6, 28]) {
+      box(8, y, 58, 2, "#693c31");
+      box(9, y, 56, 1, "#efb96c");
+    }
+    line(30, 17, 44, 17, "#61382c", 2);
+    line(38, 11, 38, 23, "#61382c", 2);
     line(31, 16, 43, 16, "#ffda84", 2);
     line(37, 10, 37, 22, "#ffda84", 2);
-  });
-  art("stakes", 16, 13, ({ box, line }) => {
-    line(0, 9, 15, 9, "#886043", 2);
-    for (const x of [2, 12]) {
-      box(x, 3, 3, 10, "#563730");
-      box(x, 2, 2, 9, "#d1a26a");
-    }
   });
   art("trim2", 28, 24, ({ box }) => {
     box(1, 1, 26, 21, "#422b32");
@@ -532,8 +566,8 @@ export function paint(s: Phaser.Scene) {
     box(8, 9, 5, 1, ink);
   });
   // The lodge and mill share a timber frame, with individually shaded courses of shingles.
-  for (let v = 0; v < 2; v++)
-    art(v ? "mill" : "house", 104, 88, (b, c) => {
+  for (let v = 0; v < 3; v++)
+    art(["house", "mill", "hut"][v], 104, 88, (b, c) => {
       let { box, line, oval } = b;
       function beam(x: number, y: number, w: number, h: number) {
         box(x, y, w, h, ink);
@@ -571,9 +605,12 @@ export function paint(s: Phaser.Scene) {
         box(74, 6 + i * 5, 4 + (i % 2) * 4, 3, "#ca9080");
       }
       beam(71, 4, 16, 5);
-      const colors = v
-        ? ["#20324b", "#31506a", "#347387", "#499696", "#71c6a9"]
-        : ["#6d2937", "#a5342e", "#d44525", "#f26526", "#ff9c3d"];
+      const colors =
+        v === 2
+          ? ["#313635", "#49623a", "#62853f", "#82a949", "#b2ce5a"]
+          : v
+            ? ["#20324b", "#31506a", "#347387", "#499696", "#71c6a9"]
+            : ["#6d2937", "#a5342e", "#d44525", "#f26526", "#ff9c3d"];
       function roof(x: number, y: number, w: number, n: number) {
         for (let j = 0; j < n; j++) {
           let l = x - 2 * j,
@@ -611,7 +648,17 @@ export function paint(s: Phaser.Scene) {
           box(X - 1, Y - 2, 2, 1, "#a4bf39");
         }
       }
-      if (!v) {
+      if (v === 2) {
+        beam(34, 38, 36, 16);
+        for (const x of [44, 52, 60]) {
+          oval(x, 44, 3, 3, "#ffd579");
+          box(x - 3, 48, 7, 3, "#fbac4c");
+        }
+        for (const x of [11, 84]) {
+          beam(x, 63, 8, 23);
+          box(x + 1, 65, 6, 6, "#ffca50");
+        }
+      } else if (!v) {
         for (let i = 0; i < 23; i++) {
           box(51 - i, 30 + i, 2 * i, 1, wood[i % 4 === 0 ? 0 : 2]);
         }
@@ -681,4 +728,126 @@ export function paint(s: Phaser.Scene) {
       box(x, 20, 8, 3, i % 2 ? "#fff5b9" : "#ff5338");
     }
   });
+}
+
+// Render the vertical rock face and stairs from the same footprint used by movement.
+export function paintPlateau(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+) {
+  const { box, line, oval } = brushes(c),
+    r = random(x + 91);
+  const left = x - 106,
+    top = y - 73;
+  box(left - 4, top + 9, 220, 170, "#352c3970");
+  for (let row = 0; row < 12; row++) {
+    for (let col = 0; col < 13; col++) {
+      const u = left + col * 16,
+        v = top + row * 14;
+      const shade = ["#68505a", "#78616a", "#715762", "#574653"][
+        Math.floor(r() * 4)
+      ];
+      box(u, v, 17, 15, "#393342");
+      box(u + 1, v + 1, 15, 12, shade);
+      box(u + 2, v + 1, 13, 3, "#ab8b76");
+      box(u + 2, v + 4, 3, 6, "#927475");
+      line(u + 9, v + 6, u + 13, v + 5, "#4c3b48");
+    }
+  }
+  for (let i = 0; i < 34; i++) {
+    const u = left + 5 + r() * 193,
+      v = y + 92 + r() * 6;
+    oval(u, v, 4, 2, "#544241");
+    oval(u, v - 1, 3, 2, "#84706a");
+    line(u - 2, v - 2, u, v - 2, "#c39d7f");
+  }
+  box(left + 3, top + 2, 202, 129, "#493c48");
+  box(left + 5, top + 4, 198, 120, "#85825b");
+  box(left + 9, top + 8, 190, 113, "#9f9b6a");
+  for (let i = 0; i < 310; i++) {
+    const u = x - 91 + r() * 178,
+      v = y - 64 + r() * 110;
+    box(u, v, 1 + Math.floor(r() * 6), 2, r() < 0.5 ? "#b6ad74" : "#807b56");
+    if (i % 18 === 0) {
+      oval(u, v, 5, 3, "#6b6259");
+      oval(u, v - 1, 4, 2, "#c8af84");
+    }
+  }
+  for (let i = 0; i < 28; i++) {
+    const u = x - 91 + r() * 182,
+      v = y - 66 + r() * 110;
+    if (Math.abs(x - u) < 24) continue;
+    oval(u, v, 7, 3, "#6e784d");
+    oval(u - 2, v - 1, 5, 3, "#8e9b55");
+    box(u - 4, v - 3, 3, 1, "#d1c26d");
+  }
+  for (let i = 0; i < 14; i++) {
+    const u = left + 2 + i * 14;
+    box(u, y + 47, 14, 4, "#65574c");
+    box(u, y + 46, 13, 3, "#cab685");
+    box(u + 3, y + 50, 4, Math.round(r() * 8), "#747746");
+  }
+  for (let j = 0; j < 10; j++) {
+    const v = y + 45 + j * 5;
+    box(x - 20, v, 40, 6, "#3a2730");
+    box(x - 18, v, 36, 4, "#955034");
+    box(x - 18, v, 36, 1, "#eab16d");
+    box(x - 8 + r() * 10, v + 2, 8, 1, "#6d4031");
+  }
+  for (const u of [x - 22, x + 17]) {
+    box(u, y + 38, 5, 57, ink);
+    box(u + 1, y + 39, 3, 55, "#e59750");
+    for (const v of [y + 37, y + 61, y + 85]) {
+      box(u - 1, v, 7, 13, ink);
+      box(u, v + 1, 5, 10, "#804537");
+      box(u, v + 1, 5, 3, "#f3c076");
+    }
+  }
+}
+
+// Five-bit rows keep the small Cyrillic signs legible at native pixel resolution.
+const letters: Record<string, number[]> = {
+  А: [14, 17, 17, 31, 17, 17, 17],
+  Б: [31, 16, 16, 30, 17, 17, 30],
+  В: [30, 17, 17, 30, 17, 17, 30],
+  Г: [31, 16, 16, 16, 16, 16, 16],
+  Д: [7, 9, 9, 9, 9, 31, 17],
+  Е: [31, 16, 16, 30, 16, 16, 31],
+  З: [14, 17, 1, 6, 1, 17, 14],
+  И: [17, 17, 19, 21, 25, 17, 17],
+  Й: [10, 4, 17, 19, 21, 25, 17],
+  К: [17, 18, 20, 24, 20, 18, 17],
+  Л: [15, 9, 9, 9, 9, 9, 17],
+  М: [17, 27, 21, 21, 17, 17, 17],
+  Н: [17, 17, 17, 31, 17, 17, 17],
+  О: [14, 17, 17, 17, 17, 17, 14],
+  П: [31, 17, 17, 17, 17, 17, 17],
+  Р: [30, 17, 17, 30, 16, 16, 16],
+  С: [15, 16, 16, 16, 16, 16, 15],
+  Т: [31, 4, 4, 4, 4, 4, 4],
+  Х: [17, 17, 10, 4, 10, 17, 17],
+  Ч: [17, 17, 17, 15, 1, 1, 1],
+  Ы: [17, 17, 17, 29, 21, 21, 29],
+  Я: [15, 17, 17, 15, 5, 9, 17],
+};
+export function plotSign(scene: Phaser.Scene, name: string) {
+  const key = "sign-" + name;
+  const w = name.length * 6 + 9;
+  const c = canvas(w, 15);
+  const { box } = brushes(c);
+  box(1, 0, w - 2, 15, ink);
+  box(0, 1, w, 13, ink);
+  box(1, 1, w - 2, 12, "#4d302a");
+  box(2, 1, w - 4, 1, "#ce8b48");
+  box(2, 12, w - 4, 1, "#995038");
+  for (const x of [2, w - 4]) box(x, 6, 2, 2, "#c88543");
+  Array.from(name.toUpperCase()).forEach((letter, i) => {
+    letters[letter]?.forEach((row, y) => {
+      for (let x = 0; x < 5; x++)
+        if (row & (16 >> x)) box(5 + i * 6 + x, y + 4, 1, 1, "#ffecb7");
+    });
+  });
+  scene.textures.addCanvas(key, c.canvas);
+  return key;
 }

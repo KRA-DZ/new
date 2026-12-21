@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import "./style.css";
-import { load, paint, canvas, poses } from "./art";
+import { load, paint, canvas, plotSign } from "./art";
 import {
   ground,
   populate,
@@ -16,6 +16,13 @@ import {
   rooms,
   Room,
   interiors,
+  Collider,
+  campRoute,
+  fixture,
+  overlaps,
+  unstick,
+  cliffWalls,
+  fenceLayout,
 } from "./world";
 import { ForestAudio } from "./audio";
 type Pic = Phaser.GameObjects.Image;
@@ -54,6 +61,10 @@ type Worker = Spot & {
   cargo: Pic;
   target?: Tree;
   load: number;
+  product: "log" | "plank";
+  route: Spot[];
+  destination?: Spot;
+  working: number;
 };
 const $ = (id: string) => document.getElementById(id)!;
 const tools = ["axe", "sword", "torch", "hammer", "map"];
@@ -66,27 +77,32 @@ const labels = [
 ];
 const fire = stations[2],
   mill = stations[1],
-  market = stations[3];
+  market = stations[3],
+  hut = stations[5];
 const projects: Record<
   string,
-  { name: string; action: string; wood: number; gold: number; scale: number }
+  { name: string; action: string; wood: number; gold: number }
 > = {
-  house: { name: "Штаб", action: "штаб", wood: 12, gold: 5, scale: 2.35 },
+  house: { name: "Главный дом", action: "главный дом", wood: 12, gold: 5 },
   mill: {
     name: "Лесопилка",
     action: "лесопилку",
     wood: 15,
     gold: 10,
-    scale: 2.35,
   },
   shop: {
     name: "Торговая лавка",
     action: "торговую лавку",
     wood: 9,
     gold: 5,
-    scale: 1.7,
   },
-  walls: { name: "Частокол", action: "частокол", wood: 12, gold: 8, scale: 1 },
+  hut: { name: "Барак рабочих", action: "барак рабочих", wood: 9, gold: 5 },
+  walls: {
+    name: "Деревянный забор",
+    action: "деревянный забор",
+    wood: 12,
+    gold: 8,
+  },
 };
 const clamp = Phaser.Math.Clamp;
 const dayLength = 120,
@@ -133,7 +149,21 @@ class Camp extends Phaser.Scene {
   }[] = [];
   warning!: Phaser.GameObjects.Graphics;
   drift = 0;
-  buyer!: Worker;
+  buyers: (Worker & {
+    step: number;
+    order: Pic;
+    bubble: Pic;
+    variant: number;
+  })[] = [];
+  counter = { log: 0, plank: 0 };
+  stockPics: Pic[] = [];
+  deliverToShop = true;
+  nextBuyer = 0;
+  visitorCount = 0;
+  fence = fenceLayout();
+  posts: Pic[] = [];
+  damagedAt: Spot = { x: -72, y: 122 };
+  fixtures = stations.map(fixture);
   marker!: Pic;
   flame!: Pic;
   glow!: Pic;
@@ -150,13 +180,27 @@ class Camp extends Phaser.Scene {
   progress = 0;
   storage = 0;
   levels = [0, 0, 0, 0, 0, 0, 0];
-  buildings: Record<string, number> = { house: 0, mill: 0, shop: 0, walls: 0 };
-  plots = new Map<string, { building: Pic; detail: Pic }>();
+  buildings: Record<string, number> = {
+    house: 0,
+    mill: 0,
+    shop: 0,
+    walls: 0,
+    hut: 0,
+  };
+  plots = new Map<
+    string,
+    {
+      building: Pic;
+      detail: Pic;
+      label: Pic;
+      collider: Collider;
+    }
+  >();
   capacity = 18;
   room?: Room;
   bunkerLoot = false;
   cityLoot: { spot: Spot; pic: Pic; opened: boolean }[] = [];
-  obstacles: { x: number; y: number; half: number; depth: number }[] = [];
+  obstacles: Collider[] = [];
   returnPoint: Spot = { x: 0, y: 0 };
   health = 0;
   chopped = 0;
@@ -181,7 +225,13 @@ class Camp extends Phaser.Scene {
     ground(this);
     const map = populate(this);
     this.trees = map.trees;
-    this.obstacles = map.obstacles;
+    this.obstacles = [
+      ...map.obstacles,
+      ...cliffWalls(),
+      ...this.fixtures,
+      ...this.fence.walls,
+      ...this.trees.map((t) => t.trunk),
+    ];
     interiors(this);
     for (const plot of stations)
       if (projects[plot.key]) {
@@ -189,7 +239,17 @@ class Camp extends Phaser.Scene {
         const detail = this.pic(plot.x, plot.y - 16, "trim2")
           .setDepth(plot.y + 0.1)
           .setVisible(false);
-        this.plots.set(plot.key, { building, detail });
+        const label = this.pic(
+          plot.x,
+          plot.y - 26,
+          plotSign(this, projects[plot.key].name),
+        ).setDepth(1100);
+        this.plots.set(plot.key, {
+          building,
+          detail,
+          label,
+          collider: this.fixtures[stations.indexOf(plot)],
+        });
       }
     for (const [index, spot] of caches.entries()) {
       this.cityLoot.push({
@@ -218,21 +278,30 @@ class Camp extends Phaser.Scene {
     for (let i = 0; i < 3; i++)
       this.output.push(this.pic(141, -18 - i * 9, "plank").setDepth(-13 + i));
     this.belt = this.pic(101, -23, "log");
-    this.buyer = this.worker(3, 100, 86);
+    for (let i = 0; i < 2; i++)
+      this.stockPics.push(
+        this.pic(92 + i * 32, market.y - 13, i ? "plank" : "lumber")
+          .setScale(0.72)
+          .setDepth(market.y + 0.2)
+          .setVisible(false),
+      );
     for (let i = 0; i < 5; i++)
       this.logs.push(this.pic(67, -25 - i * 5, "log"));
-    for (const x of [-1, 1])
-      for (let i = 0; i < 4; i++) {
-        this.walls.push(map.put(x * (40 + i * 16), -70, "stakes", 0.65));
-        this.walls.push(map.put(x * (32 + i * 16), 90, "stakes", 0.65));
-      }
+    for (const panel of this.fence.panels)
+      this.walls.push(
+        this.pic(
+          panel.x,
+          panel.y,
+          panel.side ? "fenceSide" : "wall",
+        ).setVisible(false),
+      );
+    for (const post of this.fence.posts)
+      this.posts.push(this.pic(post.x, post.y, "gatePost").setVisible(false));
     this.scenery = this.children.list.filter(
       (obj) =>
         obj instanceof Phaser.GameObjects.Image &&
         obj.texture.key !== "land" &&
-        !this.enemies.some((e) => obj === e.pic || obj === e.shadow) &&
-        obj !== this.buyer.pic &&
-        obj !== this.buyer.shadow,
+        !this.enemies.some((e) => obj === e.pic || obj === e.shadow),
     ) as Pic[];
     this.occluders = this.scenery.filter((p) =>
       /^(house|shop|mill|statue|pillar|shrub|lamp|rubble|rustcar|wreck|streetlamp)/.test(
@@ -315,7 +384,10 @@ class Camp extends Phaser.Scene {
       x,
       y,
       cargo: this.pic(x, y, "log").setVisible(false),
-      pic: this.pic(x, y, "npc0idle0"),
+      pic: this.pic(x, y, "citizen" + (job % 3) + "Idle0"),
+      route: [],
+      product: "log",
+      working: 0,
       shadow: this.pic(x, y, "shade").setScale(0.4),
       load: 0,
       cd: 0,
@@ -592,62 +664,78 @@ class Camp extends Phaser.Scene {
           this.coins < hearthCost ||
           this.boards < 2,
       );
-      const staff = [
-        { name: "Лесоруб", price: 15, ready: this.buildings.house >= 1 },
-        {
-          name: "Грузчик и торговец",
-          price: 20,
-          ready: this.buildings.mill >= 2 && this.buildings.shop >= 2,
-        },
-        {
-          name: "Строитель",
-          price: 25,
-          ready: this.buildings.house >= 2 && this.buildings.walls >= 1,
-        },
-      ];
-      staff.forEach(({ name, price, ready }, i) => {
+      const staff = ["Дровосек", "Носильщик", "Ремонтник"];
+      staff.forEach((name, i) => {
+        const price = [15, 20, 25][i];
         btn(
           name,
-          this.levels[4 + i] ? "Нанят" : ready ? price + " золота" : "Закрыто",
+          this.levels[4 + i]
+            ? "Нанят"
+            : !this.buildings.hut
+              ? "Нужен барак"
+              : price + " золота",
           () => {
             this.coins -= price;
             this.levels[4 + i] = 1;
-            this.workers.push(this.worker(i, -105, -19));
+            this.workers.push(this.worker(i, hut.x, hut.y + 10));
             this.menu("build");
           },
-          !ready || !!this.levels[4 + i] || this.coins < price || !!this.room,
+          !this.buildings.hut ||
+            !!this.levels[4 + i] ||
+            this.coins < price ||
+            !!this.room,
         );
       });
+      if (this.levels[5] && this.buildings.shop)
+        btn("Поставки в лавку", this.deliverToShop ? "Вкл." : "Выкл.", () => {
+          this.deliverToShop = !this.deliverToShop;
+          this.menu("build");
+        });
       text(
-        "Штаб I открывает найм лесоруба. Лесопилка и лавка II открывают грузчика. Штаб II и частокол I открывают строителя.",
+        "Дровосек заготавливает брёвна. Носильщик снабжает лесопилку и лавку. Ремонтник расходует по доске на починку забора.",
       );
     }
     btn("Вернуться в игру", "Esc", () => this.menu(""));
   }
   refreshCamp() {
-    for (const [key, { building, detail }] of this.plots) {
+    for (const [key, { building, detail, label, collider }] of this.plots) {
       const level = this.buildings[key];
+      const built = level > 0;
+      collider.solid = built && key !== "walls";
+      label.setVisible(!built);
       building
-        .setTexture(level && key !== "walls" ? key : "plot")
-        .setScale(level && key !== "walls" ? projects[key].scale : 1);
-      const detailY = key === "shop" ? 30 : 53;
+        .setTexture(built ? (key === "walls" ? "sign" : key) : "plot")
+        .setDepth(built ? building.y : -1300);
       detail
         .setTexture(level === 3 ? "trim3" : "trim2")
-        .setY(building.y - detailY)
+        .setY(building.y - (key === "shop" ? 30 : 53))
         .setVisible(level >= 2 && key !== "walls");
     }
     this.saw.setVisible(!!this.buildings.mill);
-    for (const pic of [this.buyer.pic, this.buyer.shadow])
-      pic.setVisible(!!this.buildings.shop);
+    this.fence.walls.forEach(
+      (a) => (a.solid = this.buildings.walls > 0 && this.health > 0),
+    );
+    for (const p of this.players) unstick(p, this.obstacles);
+    for (const w of this.workers) w.destination = undefined;
   }
   repair() {
     this.health = 5 + this.buildings.walls * 4;
-    this.walls.forEach((w) =>
-      w
-        .setTexture(this.buildings.walls >= 2 ? "reinforced" : "wall")
-        .setScale(this.buildings.walls === 3 ? 1.2 : 1)
-        .clearTint(),
-    );
+    this.walls.forEach((w, i) => {
+      const side = this.fence.panels[i].side;
+      w.setVisible(true)
+        .setAlpha(1)
+        .setTexture(
+          side
+            ? "fenceSide"
+            : this.buildings.walls >= 2
+              ? "reinforced"
+              : "wall",
+        )
+        .setScale(this.buildings.walls === 3 ? 1.18 : 1);
+    });
+    this.posts.forEach((p) => p.setVisible(true));
+    this.fence.walls.forEach((a) => (a.solid = true));
+    for (const p of this.players) unstick(p, this.obstacles);
   }
   projectCost(key: string) {
     const l = this.buildings[key],
@@ -714,6 +802,7 @@ class Camp extends Phaser.Scene {
     const prop = this.interiorProp(p);
     if (!prop) return;
     switch (prop.key) {
+      case "mat":
       case "exitDoor":
         this.transition(undefined, this.returnPoint);
         break;
@@ -755,7 +844,13 @@ class Camp extends Phaser.Scene {
     $("notice").textContent = s;
   }
   nearest(p: Player) {
-    return stations.find((a) => dist(a, p) < (a === fire ? 32 : 48));
+    return stations
+      .filter((a) => {
+        if (a.key === "house" && this.buildings.house)
+          return Math.abs(p.x - a.x) < 25 && p.y >= a.y && p.y - a.y < 36;
+        return dist(a, p) < (a === fire ? 32 : 48);
+      })
+      .sort((a, b) => dist(p, a) - dist(p, b))[0];
   }
   interact(p?: Player) {
     if (!p || p.hp <= 0) return;
@@ -797,25 +892,134 @@ class Camp extends Phaser.Scene {
       this.storage = 0;
       this.say("В очереди на распил • " + n + " брёвен");
     } else if (a === market) {
-      if (!this.boards) return this.say("Сначала напилите досок");
-      if (this.buyer.cd > 0) return this.say("Покупатель скоро вернётся");
-      this.sell(p);
+      if (!p.wood && !this.boards)
+        return this.say("Принесите брёвна или доски");
+      this.counter.log += p.wood;
+      this.counter.plank += this.boards;
+      p.wood = 0;
+      this.boards = 0;
+      this.say("Товар на прилавке");
     } else if (a.key === "walls") {
       if (this.health >= 5 + this.buildings.walls * 4)
-        return this.say("Частокол цел • улучшения в мастерской (4)");
+        return this.say("Забор цел • улучшения в мастерской (4)");
       if (!this.boards) return this.say("Для ремонта нужна доска");
       this.boards--;
       this.repair();
-    } else this.transition("house", a);
+    } else if (a.key === "hut") this.menu("build");
+    else this.transition("house", a);
     this.soundFX.tone(270, 540);
   }
-  sell(p: Player) {
-    const n = this.boards;
-    this.boards = 0;
-    this.coins += n * 4;
+  trade(dt: number) {
+    const path = [
+      { x: 224, y: 14 },
+      { x: 151, y: 14 },
+      { x: 151, y: 86 },
+      { x: 110, y: 86 },
+    ];
+    this.nextBuyer -= dt;
+    if (this.buyers.length < 2 && this.nextBuyer <= 0) {
+      const worker = this.worker(3, path[0].x, path[0].y);
+      worker.product = this.visitorCount % 2 ? "log" : "plank";
+      this.buyers.push({
+        ...worker,
+        step: 1,
+        variant: this.visitorCount++ % 3,
+        bubble: this.pic(worker.x, worker.y, "order").setDepth(1400),
+        order: this.pic(worker.x, worker.y, worker.product)
+          .setScale(0.7)
+          .setDepth(1401),
+      });
+      this.nextBuyer = 4;
+    }
+    const nearby = this.players.filter((p) => p.hp > 0 && dist(p, market) < 38);
+    const carrier = nearby.find((p) => p.wood > 0);
+    const available = {
+      log: this.counter.log + (carrier?.wood ?? 0),
+      plank: this.counter.plank + (nearby.length ? this.boards : 0),
+    };
+    const queue = this.buyers.filter((b) => b.step > 0);
+    for (const buyer of [...this.buyers]) {
+      const index = queue.indexOf(buyer);
+      const pos = path[Math.abs(buyer.step)];
+      const target =
+        buyer.step === 3 ? { x: pos.x + index * 26, y: pos.y } : pos;
+      const moving = dist(buyer, target) > 1;
+      if (moving) {
+        buyer.pic.setFlipX(target.x < buyer.x);
+        walk(buyer, target, dt * 44);
+      } else if (buyer.step === 0) {
+        for (const obj of [
+          buyer.pic,
+          buyer.shadow,
+          buyer.cargo,
+          buyer.bubble,
+          buyer.order,
+        ])
+          obj.destroy();
+        this.buyers.splice(this.buyers.indexOf(buyer), 1);
+        continue;
+      } else if (buyer.step < 3) buyer.step++;
+      else if (index === 0) {
+        const type = buyer.product;
+        const n = Math.min(6, available[type]);
+        if (n) {
+          const fromStock = Math.min(n, this.counter[type]);
+          this.counter[type] -= fromStock;
+          if (type === "plank") this.boards -= n - fromStock;
+          else if (carrier) carrier.wood -= n - fromStock;
+          this.sell(nearby[0] ?? this.players.find((p) => p.hp > 0)!, n, type);
+          buyer.step = -2;
+        } else {
+          buyer.cd += dt;
+          if (buyer.cd > 1.3 && (available.plank || available.log)) {
+            buyer.product = type === "plank" ? "log" : "plank";
+            buyer.cd = 0;
+          } else if (buyer.cd > 9) buyer.step = -2;
+        }
+      }
+      this.animateVillager(buyer, buyer.variant, moving);
+      const y = buyer.y - 33 + Math.round(Math.sin(this.elapsed * 4) * 1.5);
+      buyer.bubble.setPosition(buyer.x, y).setVisible(buyer.step > 0);
+      buyer.order
+        .setTexture(buyer.product)
+        .setPosition(buyer.x, y - (buyer.product === "log" ? 11 : 7))
+        .setVisible(buyer.step > 0);
+    }
+    this.stockPics[0].setVisible(this.counter.log > 0);
+    this.stockPics[1].setVisible(this.counter.plank > 0);
+  }
+  sell(p: Player, n: number, product: "plank" | "log") {
+    const gold = n * (product === "log" ? 2 : 4);
+    this.coins += gold;
     this.sold += n;
-    this.buyer.cd = 11;
-    this.say("Продано досок • " + n + " · +" + n * 4 + " золота");
+    const label = this.add
+      .text(market.x, market.y - 30, "+" + gold + " золота", {
+        fontFamily: '"Pixelify Sans", monospace',
+        fontSize: "24px",
+        color: "#ffdf57",
+        stroke: "#311e29",
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5)
+      .setScale(0.5)
+      .setDepth(2550);
+    this.tweens.add({
+      targets: label,
+      y: label.y - 38,
+      duration: 1500,
+      alpha: 0,
+      ease: "Sine.in",
+      onComplete: () => label.destroy(),
+    });
+    this.say(
+      "Продано " +
+        (product === "log" ? "брёвен" : "досок") +
+        " • " +
+        n +
+        " · +" +
+        gold +
+        " золота",
+    );
     for (let i = 0; i < Math.min(n * 2, 14); i++) {
       let pic = this.pic(market.x, market.y - 16, "coin")
         .setDepth(2020)
@@ -865,6 +1069,7 @@ class Camp extends Phaser.Scene {
     this.tweens.add({ targets: t.pic, angle: 4, duration: 56, yoyo: true });
     if (t.hp > 0) return;
     t.respawn = this.elapsed + 64;
+    t.trunk.solid = false;
     t.pic.setTexture("stump");
     if (p) {
       this.storage += Math.max(0, p.wood + 3 - this.capacity);
@@ -955,6 +1160,7 @@ class Camp extends Phaser.Scene {
         }
       }
     }
+    if (!this.room) unstick(p, this.obstacles);
     const moving = !!(x || y);
     if (moving) {
       let len = Math.hypot(x, y),
@@ -967,21 +1173,7 @@ class Camp extends Phaser.Scene {
           : Math.abs(x) < 650 &&
             Math.abs(y) < 490 &&
             !wet(x, y) &&
-            !this.obstacles.some(
-              (a) => Math.abs(a.x - x) < a.half && y < a.y && y > a.y - a.depth,
-            ) &&
-            !stations.some(
-              (a) =>
-                (a === fire ||
-                  (this.buildings[a.key] > 0 && a.key !== "walls")) &&
-                Math.abs(a.x - x) <
-                  (a === fire ? 15 : a === market ? 30 : 42) &&
-                y < a.y &&
-                y > a.y - (a === fire ? 12 : 32),
-            ) &&
-            !this.trees.some(
-              (t) => t.hp > 0 && Math.abs(t.x - x) < 7 && Math.abs(t.y - y) < 5,
-            ) &&
+            !this.obstacles.some((a) => overlaps(a, x, y)) &&
             !this.players.some(
               (q) =>
                 q !== p &&
@@ -1019,80 +1211,151 @@ class Camp extends Phaser.Scene {
         .setVisible(i < Math.ceil(p.wood / 3)),
     );
   }
+  animateVillager(w: Worker, variant: number, moving: boolean) {
+    const pose = moving ? "Walk" : "Idle";
+    const frame =
+      Math.floor(this.elapsed * (moving ? 9 : 5)) % (moving ? 6 : 4);
+    w.pic
+      .setTexture("citizen" + variant + pose + frame)
+      .setPosition(w.x, w.y)
+      .setDepth(w.y);
+    w.shadow.setPosition(w.x, w.y + 4).setDepth(-1210);
+  }
   work(w: Worker, dt: number) {
+    let pickup: Worker["product"] | undefined;
     w.cd -= dt;
-    let target: Spot = w,
-      pose: keyof typeof poses = "idle";
-    if (w.job === 3) {
-      target = w.cd > 4 ? { x: 202, y: 78 } : { x: 100, y: 86 };
-    }
+    unstick(w, this.obstacles);
+    if (
+      w.route[0] &&
+      this.obstacles.some((a) => overlaps(a, w.route[0].x, w.route[0].y))
+    )
+      w.route = [];
+    let target: Spot = { x: hut.x + w.job * 17, y: hut.y + 9 };
     if (w.job === 0) {
       if (!w.target || w.target.hp <= 0) {
         w.target = this.trees
-          .filter((t) => t.hp > 0 && !wet(t.x, t.y) && t.x < 180 && t.y < 240)
-          .sort((a, b) => dist(a, mill) - dist(b, mill))[0];
+          .filter((t) => {
+            const x = t.x + (t.x < 0 ? 14 : -14);
+            return (
+              t.hp > 0 &&
+              t.x < 200 &&
+              t.x > -250 &&
+              Math.abs(t.y) < 220 &&
+              !wet(x, t.y) &&
+              !this.obstacles.some((a) => overlaps(a, x, t.y))
+            );
+          })
+          .sort((a, b) => dist(w, a) - dist(w, b))[0];
       }
-      if (w.target) {
-        target = { x: w.target.x - 12, y: w.target.y };
-        if (dist(w, target) < 2) {
-          pose = "axe";
-          if (w.cd <= 0) {
-            this.chop(w.target);
-            w.cd = 1.45;
-          }
-        }
-      }
-    }
-    if (w.job === 1) {
-      target = w.load || !this.boards ? { x: 90, y: -14 } : { x: 99, y: 82 };
-      if (!w.load && this.storage && !this.boards) {
-        target = this.workers.find((a) => a.job === 0) ?? stations[0];
-        if (dist(w, target) < 6) {
-          w.load = this.storage;
-          this.storage = 0;
-        }
-      } else if (dist(w, target) < 4) {
-        if (w.load) {
-          this.queue += w.load;
-          w.load = 0;
-        } else if (this.boards && this.buyer.cd <= 0)
-          this.sell(this.players.find((p) => p.hp > 0)!);
-      }
-    }
-    if (w.job === 2) {
-      target = { x: -43, y: 84 };
-      if (
-        dist(w, target) < 3 &&
-        this.boards &&
-        this.health < 5 + this.buildings.walls * 4
+      if (w.target)
+        target = { x: w.target.x + (w.target.x < 0 ? 14 : -14), y: w.target.y };
+    } else if (w.job === 1) {
+      if (w.load) {
+        target =
+          w.product === "log" && this.buildings.mill
+            ? { x: 88, y: -17 }
+            : { x: 90, y: 84 };
+      } else if (
+        this.buildings.shop &&
+        this.deliverToShop &&
+        this.boards > (this.buildings.walls ? 1 : 0)
       ) {
-        pose = "hamering";
-        if (w.cd <= 0) {
-          this.boards--;
-          this.repair();
-          w.cd = 4;
+        pickup = "plank";
+        target = { x: 122, y: -18 };
+      } else if (
+        this.storage &&
+        (this.buildings.mill || (this.buildings.shop && this.deliverToShop))
+      ) {
+        pickup = "log";
+        target = { x: hut.x, y: hut.y + 12 };
+      }
+    } else if (
+      this.buildings.walls &&
+      this.health < 5 + this.buildings.walls * 4
+    ) {
+      target = {
+        x: clamp(this.damagedAt.x, -147, 147),
+        y: clamp(this.damagedAt.y, -77, 99),
+      };
+    }
+    unstick(target, this.obstacles);
+    const moving = dist(w, target) > 2;
+    if (moving) {
+      if (!w.route.length && w.cd > 0) return;
+      if (
+        !w.destination ||
+        dist(w.destination, target) > 1 ||
+        !w.route.length
+      ) {
+        w.destination = target;
+        w.route = campRoute(w, target, this.obstacles);
+        if (!w.route.length) {
+          if (w.job === 0) w.target = undefined;
+          w.cd = 0.75;
+          return;
         }
       }
+      const next = w.route[0];
+      if (next) {
+        if (next.x !== w.x) w.pic.setFlipX(next.x < w.x);
+        walk(w, next, dt * 48);
+        if (dist(w, next) < 0.1) w.route.shift();
+      }
     }
-    if (dist(w, target) > 1) {
-      pose = w.load ? "carry" : "run";
-      w.pic.setFlipX(target.x < w.x);
-      walk(w, target, dt * 38);
-    } else w.pic.setFlipX(false);
-    w.pic
-      .setTexture(
-        "npc" +
-          (w.job % 2) +
-          pose +
-          (Math.floor(this.elapsed * 10) % poses[pose]),
-      )
-      .setPosition(w.x, w.y + 25)
-      .setDepth(w.y);
+    let tool = "";
+    if (!moving && w.job === 0 && w.target?.hp) {
+      tool = "axe";
+      w.pic.setFlipX(w.target.x < w.x);
+      if (w.cd <= 0) {
+        this.chop(w.target);
+        w.cd = 1.1;
+      }
+    }
+    if (!moving && w.job === 1) {
+      if (w.load) {
+        if (w.product === "log" && this.buildings.mill) this.queue += w.load;
+        else this.counter[w.product] += w.load;
+        w.load = 0;
+      } else if (pickup === "plank") {
+        w.product = "plank";
+        w.load = Math.min(
+          6,
+          Math.max(0, this.boards - (this.buildings.walls ? 1 : 0)),
+        );
+        this.boards -= w.load;
+      } else if (pickup === "log") {
+        w.product = "log";
+        w.load = Math.min(6, this.storage);
+        this.storage -= w.load;
+      }
+    }
+    if (
+      !moving &&
+      w.job === 2 &&
+      this.buildings.walls &&
+      this.health < 5 + this.buildings.walls * 4 &&
+      this.boards
+    ) {
+      tool = "hammer";
+      w.working += dt;
+      if (w.working >= 1.25) {
+        this.boards--;
+        this.repair();
+        this.burst(w, 0xffd35e);
+        w.working = 0;
+      }
+    }
+    const side = w.pic.flipX ? -1 : 1;
+    this.animateVillager(w, w.job, moving);
     w.cargo
-      .setVisible(w.load > 0)
-      .setPosition(w.x, w.y - 15)
-      .setDepth(w.y + 0.1);
-    w.shadow.setPosition(w.x, w.y + 3).setDepth(-1210);
+      .setVisible(!!tool || w.load > 0)
+      .setTexture(tool || w.product)
+      .setScale(tool ? 0.75 : 1)
+      .setOrigin(0.5, 0.8)
+      .setPosition(w.x + (tool ? side * 10 : 0), w.y - (tool ? 11 : 27))
+      .setAngle(tool ? side * (15 + 65 * Math.sin(this.elapsed * 8)) : 0)
+      .setFlipX(side < 0)
+      .setDepth(w.y + 0.2);
   }
   radius() {
     return this.fuel > 0 ? 32 + 0.84 * this.fuel + this.levels[2] * 22 : 0;
@@ -1164,14 +1427,25 @@ class Camp extends Phaser.Scene {
         !boss &&
         !e.stalker &&
         this.health > 0 &&
-        dist(e, fire) < 122 &&
+        this.fence.walls.some(
+          (a) =>
+            Math.abs(a.x - e.x) < a.half + 10 &&
+            e.y > a.y - a.depth - 10 &&
+            e.y < a.y + 10,
+        ) &&
         e.cd <= 0
       ) {
         this.health--;
         e.hp -= 3;
         e.cd = 1.4;
         this.burst(e, 0xffd041);
-        if (!this.health) this.walls.forEach((w) => w.setTint(0x80766e));
+        this.damagedAt = this.walls.reduce((nearest, w) =>
+          dist(e, w) < dist(e, nearest) ? w : nearest,
+        );
+        if (!this.health) {
+          this.walls.forEach((w) => w.setAlpha(0.42));
+          this.fence.walls.forEach((a) => (a.solid = false));
+        }
         if (e.hp <= 0) {
           this.kill(e);
           return;
@@ -1401,9 +1675,14 @@ class Camp extends Phaser.Scene {
     } else if (station === mill)
       prompt = "E • Загрузить лесопилку • " + this.queue + " в очереди";
     else if (station === market)
-      prompt = "E • Продать доски • 4 золота за штуку";
-    else if (station?.key === "house") prompt = "E • Войти в штаб";
-    else if (station?.key === "walls") prompt = "E • Починить частокол";
+      prompt =
+        "E • На прилавок · доски " +
+        this.counter.plank +
+        " · брёвна " +
+        this.counter.log;
+    else if (station?.key === "house") prompt = "E • Войти в главный дом";
+    else if (station?.key === "hut") prompt = "E • Нанять работников";
+    else if (station?.key === "walls") prompt = "E • Починить забор";
     else if (this.trees.some((t) => t.hp > 0 && dist(t, p) < 34))
       prompt = "Space • Рубить дерево";
     txt("tip", prompt);
@@ -1426,7 +1705,7 @@ class Camp extends Phaser.Scene {
             : this.sold
               ? "Печати • " + this.slain.size + " / 3"
               : this.boards
-                ? "E • Продать доски"
+                ? "Отнесите доски к лавке"
                 : this.queue
                   ? "Брёвен в очереди • " + this.queue
                   : "E • Загрузить лесопилку",
@@ -1443,7 +1722,15 @@ class Camp extends Phaser.Scene {
     this.elapsed += dt;
     this.alert -= dt;
     this.timer -= dt;
-    if (!this.room) this.nightfall(dt);
+    if (!this.room) {
+      this.nightfall(dt);
+      for (const t of this.trees)
+        if (t.hp <= 0 && t.respawn < this.elapsed) {
+          t.hp = 3;
+          t.trunk.solid = true;
+          t.pic.setTexture("tree" + t.kind);
+        }
+    }
     for (const p of this.players) if (p.hp > 0) this.move(p, dt);
     const alive = this.players.filter((p) => p.hp > 0);
     const x = Math.round(Phaser.Math.Average(alive.map((p) => p.x))),
@@ -1451,20 +1738,26 @@ class Camp extends Phaser.Scene {
     this.stream(x, y);
     if (this.room) {
       this.cameras.main.centerOn(
-        clamp(x, rooms[this.room].x - 80, rooms[this.room].x + 80),
-        clamp(y, -40, 48),
+        this.scale.width >= 230 ? rooms[this.room].x : x,
+        this.scale.height >= 185 ? 0 : y,
       );
       this.marker.setPosition(this.players[0].x, this.players[0].y - 21);
       this.hud();
       return;
     }
     this.cameras.main.centerOn(x, y);
+    for (const { label } of this.plots.values())
+      if (label.visible)
+        label.setAlpha(
+          alive.some(
+            (a) =>
+              Math.abs(label.x - a.x) < 45 && Math.abs(label.y - a.y + 8) < 18,
+          )
+            ? 0.35
+            : 1,
+        );
     const actors: Spot[] = [...alive, ...this.enemies, ...this.workers];
     for (const t of this.trees) {
-      if (t.hp <= 0 && t.respawn < this.elapsed) {
-        t.hp = 3;
-        t.pic.setTexture("tree" + t.kind);
-      }
       if (
         Math.abs(x - t.x) < this.scale.width / 2 + 50 &&
         Math.abs(y - t.y) < this.scale.height / 2 + 100
@@ -1491,7 +1784,7 @@ class Camp extends Phaser.Scene {
             : 1,
         );
       }
-    if (this.buildings.shop) this.work(this.buyer, dt);
+    if (this.buildings.shop) this.trade(dt);
     for (let w of this.workers) this.work(w, dt);
     this.warning.clear();
     for (let e of [...this.enemies]) this.enemy(e, dt);
@@ -1533,7 +1826,9 @@ class Camp extends Phaser.Scene {
     }
     this.saw.rotation += dt * (this.queue ? 9 : 0.24);
     this.logs.forEach((a, i) => a.setVisible(i < this.queue).setDepth(-20 + i));
-    this.output.forEach((a, i) => a.setVisible(i * 2 < this.boards));
+    this.output.forEach((a, i) =>
+      a.setVisible(!!this.buildings.mill && i * 2 < this.boards),
+    );
     this.belt
       .setDepth(-19)
       .setVisible(this.queue > 0)
