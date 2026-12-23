@@ -35,6 +35,7 @@ import {
   fenceLayout,
 } from "./world";
 import { ForestAudio } from "./audio";
+import { clearSight, newStalker, stalkerWalk, type Stalker } from "./stalker";
 type Pic = Phaser.GameObjects.Image;
 type Player = Spot & {
   id: number;
@@ -60,6 +61,7 @@ type Enemy = Spot & {
   ability: number;
   key: string;
   stalker: boolean;
+  brain?: Stalker;
   guard?: Spot;
   phase: number;
   alertUntil: number;
@@ -316,11 +318,18 @@ class Camp extends Phaser.Scene {
       if (e.floor || e.boss >= 0) continue;
       if (
         e.following ||
-        e.stalker ||
+        (e.brain &&
+          ["chase", "windup", "recover"].includes(e.brain.phase) &&
+          locationAt(e.x, e.y) === previous) ||
         (locationAt(e.x, e.y) === previous &&
           e.key === "dead" &&
           (e.alertUntil > this.elapsed || dist(e, leader) < 108))
       ) {
+        if (e.brain) {
+          e.brain.phase = "chase";
+          e.brain.route = [];
+          e.brain.nextRoute = 0;
+        }
         e.following = { time: this.elapsed + 1.5, entry: exit.entry };
         e.pic.setVisible(false);
         e.shadow.setVisible(false);
@@ -356,6 +365,12 @@ class Camp extends Phaser.Scene {
       Object.assign(e, entry);
       e.following = undefined;
       if (e.guard) e.guard = { ...entry };
+      if (e.brain) {
+        e.brain.lastKnown = entry;
+        e.brain.lastSeen = this.elapsed;
+        e.brain.route = [];
+        e.brain.nextRoute = 0;
+      }
       e.alertUntil = this.elapsed + 12;
     }
   }
@@ -638,8 +653,8 @@ class Camp extends Phaser.Scene {
     floor?: Room,
   ) {
     const hp = boss >= 0 ? 15 : 3 + Math.min(5, this.day - 1);
-    const pic = this.pic(x, y, key + 0);
-    if (stalker || boss >= 0) pic.setScale(1.5);
+    const pic = this.pic(x, y, stalker ? "stalker-idle" : key + 0);
+    if (boss >= 0) pic.setScale(1.5);
     this.enemies.push({
       x,
       y,
@@ -648,6 +663,7 @@ class Camp extends Phaser.Scene {
       hp,
       max: hp,
       stalker,
+      brain: stalker ? newStalker(this.elapsed) : undefined,
       guard,
       floor,
       phase: x + y,
@@ -655,7 +671,7 @@ class Camp extends Phaser.Scene {
       boss,
       ability: 2,
       cd: 0,
-      shadow: this.pic(x, y, "shade").setScale(0.6),
+      shadow: this.pic(x, y, "shade").setScale(stalker ? 1.1 : 0.6),
     });
   }
   htmlIcon(k: string) {
@@ -1341,7 +1357,11 @@ class Camp extends Phaser.Scene {
       this.counter.plank += this.boards;
       p.wood = 0;
       this.boards = 0;
-      this.say("Товар на прилавке");
+      this.say(
+        this.night
+          ? "Лавка закрыта • товар оставлен до утра"
+          : "Товар на прилавке",
+      );
     } else if (a.key === "walls") {
       if (this.health >= 5 + this.buildings.walls * 4)
         return this.say("Забор цел • улучшения в мастерской (4)");
@@ -1359,8 +1379,13 @@ class Camp extends Phaser.Scene {
       { x: 151, y: 86 },
       { x: 110, y: 86 },
     ];
-    this.nextBuyer -= dt;
-    if (this.buyers.length < 2 && this.nextBuyer <= 0) {
+    if (this.night) {
+      this.nextBuyer = 0;
+      // Reverse from the current leg rather than walking via the counter.
+      for (const buyer of this.buyers)
+        if (buyer.step > 0) buyer.step = 1 - buyer.step;
+    } else this.nextBuyer -= dt;
+    if (!this.night && this.buyers.length < 2 && this.nextBuyer <= 0) {
       const worker = this.worker(3, path[0].x, path[0].y);
       worker.product = this.visitorCount % 2 ? "log" : "plank";
       this.buyers.push({
@@ -1402,7 +1427,7 @@ class Camp extends Phaser.Scene {
         this.buyers.splice(this.buyers.indexOf(buyer), 1);
         continue;
       } else if (buyer.step < 3) buyer.step++;
-      else if (index === 0) {
+      else if (!this.night && index === 0) {
         const type = buyer.product;
         const n = Math.min(6, available[type]);
         if (n) {
@@ -1503,6 +1528,7 @@ class Camp extends Phaser.Scene {
     }
   }
   chop(t: Tree, p?: Player) {
+    if (p) this.stalkerNoise(t, 260);
     t.hp -= p ? 1 + this.levels[0] : 1;
     this.burst(t, t.kind === 1 ? 0xffbe24 : 0x98df52);
     if (p) {
@@ -1544,6 +1570,7 @@ class Camp extends Phaser.Scene {
     const node =
       !this.room && this.ore.find((n) => n.hp > 0 && dist(p, n) < 33);
     if (!e && node) {
+      this.stalkerNoise(node, 260);
       p.cd = 0.39;
       this.burst(node, 0xd3c2a6);
       this.soundFX.tone(410, 92, 0.2, 0.11, 0, "triangle");
@@ -1578,6 +1605,7 @@ class Camp extends Phaser.Scene {
         this.say("Достаньте факел • 3");
         return;
       }
+      this.stalkerNoise(p, 180);
       e.hp -= (p.gear === 1 ? 3 : 1) + this.levels[0];
       this.soundFX.tone(220, 32, 0.21, 0.18, 0, "triangle");
       this.burst(e, 0xff5d39);
@@ -1917,6 +1945,158 @@ class Camp extends Phaser.Scene {
           Math.max(0, this.buildings.house - 1) * 50
       : 0;
   }
+  stalkerNoise(point: Spot, radius: number) {
+    if (this.room) return;
+    const e = this.enemies.find(
+      (enemy) =>
+        enemy.brain &&
+        !enemy.following &&
+        locationAt(enemy.x, enemy.y) === this.location,
+    );
+    if (e?.brain && dist(e, point) <= radius)
+      e.brain.noise = { x: point.x, y: point.y };
+  }
+  stalkerLight(point: Spot) {
+    if (this.fuel <= 0) return;
+    if (dist(point, fire) < this.radius() + 4) return fire;
+    if (this.buildings.house === 3)
+      return this.lamps.find((lamp) => dist(point, lamp) < 88);
+  }
+  updateStalker(e: Enemy, brain: Stalker, dt: number) {
+    const now = this.elapsed,
+      room = this.location;
+    const walls = this.obstacles.filter(
+      (w) =>
+        w.solid &&
+        w.x + w.half > room.left &&
+        w.x - w.half < room.right &&
+        w.y > room.top &&
+        w.y - w.depth < room.bottom,
+    );
+    const visible = this.players
+      .filter((p) => p.hp > 0 && dist(e, p) < 220 && clearSight(e, p, walls))
+      .sort((a, b) => dist(e, a) - dist(e, b))[0];
+    const torch = this.players.find(
+      (p) =>
+        p.hp > 0 && p.gear === 2 && dist(e, p) < 64 && clearSight(e, p, walls),
+    );
+    const light =
+      this.stalkerLight(e) ?? (visible && this.stalkerLight(visible)) ?? torch;
+    const change = (state: Stalker["phase"], seconds = 0) => {
+      brain.phase = state;
+      brain.until = now + seconds;
+      brain.route = [];
+      brain.nextRoute = 0;
+    };
+    let goal: Spot | undefined,
+      speed = 70;
+    if (brain.phase === "waking" && now < brain.until) {
+      e.pic.setAlpha(0.5);
+    } else {
+      e.pic.setAlpha(1);
+      if (light) {
+        if (brain.phase !== "retreat") {
+          change("retreat", 2.4);
+          brain.lastKnown = undefined;
+          brain.noise = undefined;
+          brain.retreatFrom = light;
+          this.soundFX.tone(140, 46, 0.45, 0.06);
+        }
+      } else if (
+        brain.phase === "waking" ||
+        (brain.phase === "retreat" && now >= brain.until)
+      ) {
+        change("search");
+        brain.retreatFrom = undefined;
+      }
+      if (brain.phase === "retreat" && brain.retreatFrom) {
+        const source = brain.retreatFrom;
+        const angle = Math.atan2(e.y - source.y, e.x - source.x);
+        goal = {
+          x: clamp(
+            e.x + Math.cos(angle) * 126,
+            room.left + 12,
+            room.right - 12,
+          ),
+          y: clamp(
+            e.y + Math.sin(angle) * 126,
+            room.top + 12,
+            room.bottom - 12,
+          ),
+        };
+        speed = 96;
+      } else if (brain.phase === "windup") {
+        this.warning.lineStyle(2, 0xff784f, 0.9).strokeCircle(e.x, e.y, 32);
+        if (now >= brain.until) {
+          if (visible && dist(e, visible) < 32 && !this.stalkerLight(visible))
+            this.damage(visible, 2);
+          change("recover", 0.65);
+        }
+      } else if (brain.phase !== "recover" || now >= brain.until) {
+        if (visible) {
+          if (brain.phase !== "chase") {
+            change("chase");
+            this.soundFX.tone(96, 61, 0.38, 0.08);
+          }
+          brain.lastKnown = { x: visible.x, y: visible.y };
+          brain.lastSeen = now;
+          if (dist(e, visible) < 27) {
+            change("windup", 0.46);
+            this.soundFX.tone(74, 132, 0.34, 0.11);
+          }
+        } else if (brain.noise) {
+          change("search");
+          brain.lastKnown = brain.noise;
+          brain.lastSeen = now;
+        } else if (brain.phase === "chase" && now - brain.lastSeen > 2.3)
+          change("search");
+        else if (brain.phase === "recover") change("search");
+        if (brain.lastKnown && now - brain.lastSeen <= 6)
+          goal = brain.lastKnown;
+        if (
+          !goal ||
+          (brain.phase === "search" && dist(e, goal) < 7 && !brain.noise)
+        ) {
+          if (!goal) {
+            brain.lastKnown = {
+              x: clamp(
+                e.x + Math.cos(e.phase) * 99,
+                room.left + 14,
+                room.right - 14,
+              ),
+              y: clamp(
+                e.y + Math.sin(e.phase) * 99,
+                room.top + 14,
+                room.bottom - 14,
+              ),
+            };
+            e.phase += 2.4;
+            brain.lastSeen = now - 3.5;
+            goal = brain.lastKnown;
+          } else if (dist(e, goal) < 7) brain.lastSeen = now - 7;
+        }
+        speed = brain.phase === "chase" ? 82 : 49;
+      }
+    }
+    brain.noise = undefined;
+    const before = e.x;
+    if (goal && brain.phase !== "windup")
+      stalkerWalk(e, brain, goal, speed, dt, now, room, walls);
+    const pose =
+      brain.phase === "windup"
+        ? "windup"
+        : brain.phase === "retreat"
+          ? "retreat"
+          : goal && Math.floor(now * 6) % 2
+            ? "step"
+            : "idle";
+    e.pic
+      .setTexture("stalker-" + pose)
+      .setPosition(e.x, e.y)
+      .setDepth(e.y);
+    if (Math.abs(e.x - before) > 0.05) e.pic.setFlipX(e.x < before);
+    e.shadow.setPosition(e.x, e.y + 5).setDepth(-1250);
+  }
   enemy(e: Enemy, dt: number) {
     let p = this.players
       .filter((p) => p.hp > 0)
@@ -1929,6 +2109,7 @@ class Camp extends Phaser.Scene {
     e.pic.setVisible(!!active);
     e.shadow.setVisible(!!active);
     if (!active) return;
+    if (e.brain) return this.updateStalker(e, e.brain, dt);
     if (e.floor) {
       const walls = rooms[e.floor].walls ?? [];
       const next = { x: e.x, y: e.y };
@@ -1956,11 +2137,6 @@ class Camp extends Phaser.Scene {
     e.cd -= dt;
     const boss = e.boss >= 0;
     const before = { x: e.x, y: e.y };
-    const safeLamp =
-      e.stalker &&
-      this.fuel > 0 &&
-      this.buildings.house === 3 &&
-      this.lamps.find((l) => dist(e, l) < 88);
     if (e.guard && e.key === "dead" && d < 105 && dist(p, e.guard) < 133)
       e.alertUntil = this.elapsed + 3;
     const hunting = e.alertUntil > this.elapsed;
@@ -1975,19 +2151,8 @@ class Camp extends Phaser.Scene {
         },
         dt * 18,
       );
-    } else if (safeLamp) walk(e, safeLamp, -dt * 74);
-    else if (boss && dist(lairs[e.boss], p) > 132)
+    } else if (boss && dist(lairs[e.boss], p) > 132)
       walk(e, lairs[e.boss], dt * 26);
-    else if (
-      e.stalker &&
-      ((this.fuel > 0 && dist(e, fire) < this.radius() + 12) ||
-        (p.gear === 2 && d < 80))
-    )
-      walk(
-        e,
-        this.fuel > 0 && dist(e, fire) < this.radius() + 12 ? fire : p,
-        -dt * 74,
-      );
     else {
       if (boss) {
         e.ability -= dt;
@@ -2009,11 +2174,7 @@ class Camp extends Phaser.Scene {
           .fillStyle(0xff593f)
           .fillRect(e.x - 17, e.y - 54, Math.ceil((e.hp / e.max) * 34), 4);
       }
-      let speed = boss
-        ? 29 + e.boss * 4
-        : e.stalker
-          ? 64
-          : 24 + Math.min(17, this.day * 2);
+      let speed = boss ? 29 + e.boss * 4 : 24 + Math.min(17, this.day * 2);
       if (!boss && !e.stalker && dist(e, fire) < this.radius()) speed *= 0.48;
       if (!boss && !e.stalker && dist(e, fire) < this.radius() * 0.48) {
         walk(e, fire, -dt * 50);
@@ -2071,7 +2232,7 @@ class Camp extends Phaser.Scene {
         e.cd <= 0 &&
         p.ifr <= 0
       ) {
-        this.damage(p, e.stalker ? 2 : 1);
+        this.damage(p, 1);
         e.cd = 1;
       }
     }
@@ -2090,8 +2251,6 @@ class Camp extends Phaser.Scene {
       .setPosition(e.x, e.y)
       .setFlipX(p.x < e.x)
       .setDepth(e.y);
-    if (e.stalker)
-      e.pic.setTexture("hunter" + (Math.floor(this.elapsed * 9) % 6));
     e.shadow.setPosition(e.x, e.y + 5).setDepth(-1250);
   }
   damage(p: Player, amount: number) {
@@ -2128,7 +2287,7 @@ class Camp extends Phaser.Scene {
     }
     if (this.clock >= nightStart && !this.night) {
       this.night = true;
-      this.say("Наступила ночь • держитесь света");
+      this.say("Наступила ночь • лавка закрыта. Преследователь пробуждается");
       this.raid = 0;
       const p = this.players[0];
       const entry = this.safeEntry(
@@ -2226,15 +2385,15 @@ class Camp extends Phaser.Scene {
         reveal(p, p.gear === 2 ? 83 : 40, 0.82);
       }
     for (const e of this.enemies)
-      if (e.stalker && !e.following && locationAt(e.x, e.y) === this.location) {
-        c.fillStyle = "#ff3039";
+      if (e.brain && !e.following && locationAt(e.x, e.y) === this.location) {
+        c.fillStyle = e.brain.phase === "windup" ? "#ff7848" : "#e6a650";
         c.globalCompositeOperation = "source-over";
-        for (let j of [-3, 3])
+        for (const j of [-5, 5])
           c.fillRect(
-            Math.round(e.x - x + w / 2 + j),
-            Math.round(e.y - y + h / 2 - 32),
+            Math.round(e.x - x + w / 2 + j - 1),
+            Math.round(e.y - y + h / 2 - 54),
             2,
-            2,
+            1,
           );
       }
     this.veil.setPosition(Math.round(x), Math.round(y));
@@ -2356,7 +2515,9 @@ class Camp extends Phaser.Scene {
       prompt = "E • Загрузить лесопилку • " + this.queue + " в очереди";
     else if (station === market)
       prompt =
-        "E • На прилавок · доски " +
+        (this.night
+          ? "E • Оставить товар до утра · доски "
+          : "E • На прилавок · доски ") +
         this.counter.plank +
         " · брёвна " +
         this.counter.log;

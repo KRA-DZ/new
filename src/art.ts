@@ -324,13 +324,56 @@ export function paint(s: Phaser.Scene) {
     for (let i = 0; i < 5; i++) line(8 + i, 19 + i, 16 - i, 19 + i, ink);
     for (let i = 0; i < 4; i++) line(9 + i, 18 + i, 15 - i, 18 + i, "#ffebba");
   });
-  for (let i = 0; i < 6; i++)
-    art("hunter" + i, 64, 64, (_, c) => {
-      c.drawImage(src("bones" + i), 0, 0);
-      c.globalCompositeOperation = "source-atop";
-      c.fillStyle = "#1f1026";
-      c.fillRect(0, 0, 64, 64);
+  for (const pose of ["idle", "step", "windup", "retreat"]) {
+    art("stalker-" + pose, 64, 77, ({ box, line, oval }) => {
+      const windup = pose === "windup",
+        recoil = pose === "retreat",
+        step = pose === "step";
+      const dark = "#191925",
+        bark = "#302738",
+        edge = "#514158",
+        bone = "#a38d8a";
+      // Crooked branches above a split mask and a trailing, uneven coat.
+      for (const side of [-1, 1]) {
+        const x = 32 + side * 7;
+        line(x, 22, x + side * 9, 13, dark, 5);
+        line(x + side * 9, 13, x + side * 14, 4, bark, 3);
+        line(x + side * 8, 15, x + side * 20, 13, edge, 2);
+        line(x + side * 13, 8, x + side * 18, 6, bone);
+      }
+      oval(32, 39, 14, 18, dark);
+      oval(32, 34, 11, 13, bark);
+      for (let y = 35; y < 68; y++) {
+        const spread = 9 + Math.floor((y - 35) / 5);
+        box(32 - spread, y, spread * 2, 1, dark);
+        box(25 + Math.floor((y - 35) / 7), y, 6 + (y % 4), 1, bark);
+      }
+      for (const side of [-1, 1]) {
+        const offset = side * (step ? 3 : 0);
+        line(32 + side * 6, 59, 32 + side * 9 + offset, 73, dark, 6);
+        box(28 + side * 9 + offset, 72, 8, 4, edge);
+        const wrist = windup ? 23 : recoil ? 32 : 55 + offset;
+        line(32 + side * 10, 34, 32 + side * 19, wrist, dark, 7);
+        line(32 + side * 10, 34, 32 + side * 19, wrist, edge, 2);
+        for (let i = 0; i < 3; i++)
+          line(
+            32 + side * 18 + i,
+            wrist,
+            32 + side * 21 + i,
+            wrist + (windup ? -5 : 5),
+            bone,
+          );
+      }
+      oval(32, 23, 10, 10, dark);
+      oval(32, 23, 8, 8, edge);
+      box(31, 16, 2, 14, bone);
+      box(28, 31, 8, 7, bark);
+      for (const x of [25, 35]) {
+        box(x, 22, 5, 4, windup ? "#ff7848" : recoil ? "#b69a75" : "#e6a650");
+        box(x + 1, 22, 3, 1, "#fff0bb");
+      }
     });
+  }
   art("plot", 74, 34, ({ box, line }) => {
     box(2, 4, 70, 28, "#654537");
     for (let x = 4; x < 70; x += 8) {

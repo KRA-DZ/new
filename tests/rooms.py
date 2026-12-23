@@ -74,7 +74,12 @@ with sync_playwright() as pw:
     approach(294,15)
     evaluate("""scene.clock=79""")
     wait("scene.enemies.some(e=>e.stalker)")
-    evaluate("""()=>{scene.spawn(295,36,'dead',-1,false,{x:295,y:36});window.zombie=scene.enemies.at(-1);zombie.alertUntil=scene.elapsed+10;window.stalker=scene.enemies.find(e=>e.stalker)}""")
+    evaluate("""()=>{scene.fuel=0;scene.spawn(295,36,'dead',-1,false,{x:295,y:36});
+      window.zombie=scene.enemies.at(-1);zombie.alertUntil=scene.elapsed+10;
+      window.stalker=scene.enemies.find(e=>e.stalker);
+      Object.assign(stalker,{x:268,y:15});
+      Object.assign(stalker.brain,{phase:'chase',until:0,lastSeen:scene.elapsed,lastKnown:{x:hero.x,y:hero.y}});
+    }""")
     travel("d","scene.location.id===13")
     assert evaluate("stalker.following && zombie.following && !stalker.pic.visible && !zombie.pic.visible")
     wait("!stalker.following && !zombie.following && stalker.pic.visible && zombie.pic.visible")
