@@ -180,6 +180,47 @@ export function paint(s: Phaser.Scene) {
           }
     }
   });
+  art("stairs", 27, 28, ({ box }) => {
+    box(0, 0, 27, 28, ink);
+    for (let i = 0; i < 7; i++) {
+      box(3, i * 4, 21, 3, i % 2 ? "#896e61" : "#a88e79");
+      box(4, i * 4, 19, 1, "#e1c4a0");
+    }
+    box(1, 1, 2, 26, "#53414a");
+    box(24, 1, 2, 26, "#53414a");
+  });
+  for (const [name, dx, dy] of [
+    ["east", 1, 0],
+    ["west", -1, 0],
+    ["north", 0, -1],
+    ["south", 0, 1],
+  ] as const) {
+    art("exit-" + name, 22, 18, ({ box, line }) => {
+      box(2, 2, 18, 13, ink);
+      box(3, 3, 16, 11, "#705143");
+      box(4, 4, 14, 1, "#b48761");
+      const x = 11 + dx * 4,
+        y = 8 + dy * 4;
+      line(11 - dx * 5, 8 - dy * 5, x, y, "#ffe3a2", 2);
+      line(x, y, x - dx * 4 + dy * 4, y - dy * 4 + dx * 4, "#ffe3a2");
+      line(x, y, x - dx * 4 - dy * 4, y - dy * 4 - dx * 4, "#ffe3a2");
+    });
+  }
+  for (const key of ["stoneOre", "ironOre"]) {
+    art(key, 26, 21, ({ box, oval, line }) => {
+      oval(13, 14, 12, 6, ink);
+      oval(13, 12, 11, 7, "#655865");
+      oval(12, 9, 8, 6, "#9d8b7c");
+      for (const [x, y] of [
+        [6, 13],
+        [10, 7],
+        [20, 12],
+      ]) {
+        box(x, y, 4, 4, key === "ironOre" ? "#a64f3d" : "#cdbcaa");
+        line(x, y, x + 2, y - 2, key === "ironOre" ? "#ebaf7c" : "#fff0c8", 2);
+      }
+    });
+  }
   art("glint", 9, 9, ({ box }) => {
     box(3, 0, 3, 9, ink);
     box(0, 3, 9, 3, ink);
@@ -962,7 +1003,12 @@ export function plotSign(scene: Phaser.Scene, name: string) {
 }
 
 // Front door is the origin of each 224 × 144 street building.
-export function cityHouse(s: Phaser.Scene, index: number, title: string) {
+export function cityHouse(
+  s: Phaser.Scene,
+  index: number,
+  title: string,
+  inset = 0,
+) {
   const img = (k: string) =>
     s.textures.get(k).getSourceImage() as HTMLImageElement;
   const r = random(700 + index),
@@ -1023,7 +1069,7 @@ export function cityHouse(s: Phaser.Scene, index: number, title: string) {
     "#8f4646",
     "#52745e",
     "#9a783b",
-  ][index];
+  ][index % 6];
   const b = brushes(roof);
   b.box(0, 0, 224, 160, ink);
   for (let x = 0; x < 224; x += 16) {
@@ -1072,6 +1118,56 @@ export function cityHouse(s: Phaser.Scene, index: number, title: string) {
   for (const [layer, c] of [
     ["floor", floor],
     ["roof", roof],
-  ] as const)
-    s.textures.addCanvas(layer + index, c.canvas);
+  ] as const) {
+    if (!inset) {
+      s.textures.addCanvas(layer + index, c.canvas);
+      continue;
+    }
+    const g = canvas(224 - inset * 2, c.canvas.height);
+    g.drawImage(
+      c.canvas,
+      inset,
+      0,
+      g.canvas.width,
+      c.canvas.height,
+      0,
+      0,
+      g.canvas.width,
+      c.canvas.height,
+    );
+    const trim = brushes(g);
+    for (const x of [0, g.canvas.width - 3])
+      trim.box(x, 0, 3, g.canvas.height, "#3e2d38");
+    s.textures.addCanvas(layer + index, g.canvas);
+  }
+}
+
+export function paintRidge(
+  c: CanvasRenderingContext2D,
+  ridge: { x: number; y: number; w: number; h: number },
+) {
+  const { x, y, w, h } = ridge;
+  const r = random(Math.abs(x * 13 + y) * 11);
+  const { oval, box, line } = brushes(c);
+  oval(x + 5, y + 7, w + 4, h, "#382f37");
+  oval(x, y + 3, w, h, "#4f454b");
+  oval(x - 2, y - 8, w - 3, h - 6, "#756661");
+  oval(x - 8, y - 15, w - 9, h - 12, "#908176");
+  for (let i = 0; i < 42; i++) {
+    const a = r() * Math.PI * 2,
+      radius = Math.sqrt(r()) * 0.91;
+    const px = x + Math.cos(a) * w * radius,
+      py = y - 8 + Math.sin(a) * h * radius;
+    const size = 5 + Math.floor(r() * 15);
+    oval(px, py, size, Math.ceil(size * 0.33), "#51464e");
+    oval(
+      px - 2,
+      py - 4,
+      size - 2,
+      Math.ceil(size * 0.29),
+      i % 3 ? "#8b7d75" : "#a59581",
+    );
+    line(px - size / 2, py - 6, px + size / 3, py - 9, "#bcaa91", 2);
+    if (i % 4 === 0) box(px, py + 4, 6, 2, "#626847");
+  }
 }

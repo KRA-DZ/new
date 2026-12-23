@@ -3,9 +3,14 @@ import "./style.css";
 import { load, paint, canvas, plotSign } from "./art";
 import {
   ground,
+  locations,
+  locationAt,
+  exitTo,
+  roomW,
+  roomH,
+  floorEntries,
+  Location,
   halfW,
-  halfH,
-  bridges,
   blocks,
   indoors,
   populate,
@@ -58,6 +63,8 @@ type Enemy = Spot & {
   guard?: Spot;
   phase: number;
   alertUntil: number;
+  floor?: Room;
+  following?: { time: number; entry: Spot };
 };
 type Worker = Spot & {
   pic: Pic;
@@ -139,8 +146,17 @@ class Camp extends Phaser.Scene {
     const w = this.scale.width / 2,
       h = this.scale.height / 2;
     if (!this.room) {
-      x = clamp(x, -halfW + w, halfW - w);
-      y = clamp(y, -halfH + h, halfH - h);
+      const room = this.location;
+      x = clamp(
+        x,
+        room.left + Math.min(w, roomW / 2),
+        room.right - Math.min(w, roomW / 2),
+      );
+      y = clamp(
+        y,
+        room.top + Math.min(h, roomH / 2),
+        room.bottom - Math.min(h, roomH / 2),
+      );
     }
     if (
       Math.abs(x - this.visibleCenter.x) < 36 &&
@@ -167,7 +183,14 @@ class Camp extends Phaser.Scene {
         const sector = this.sectors.get(i + j * 100);
         if (!sector) continue;
         for (const pic of sector)
-          if (Math.abs(pic.x - x) < w + 160 && Math.abs(pic.y - y) < h + 210) {
+          if (
+            Math.abs(pic.x - x) < w + 160 &&
+            Math.abs(pic.y - y) < h + 210 &&
+            (this.room
+              ? Math.abs(pic.x - rooms[this.room].x) < 105
+              : Math.abs(pic.x) < halfW &&
+                locationAt(pic.x, pic.y) === this.location)
+          ) {
             next.add(pic);
             if (!pic.displayList) pic.addToDisplayList();
           }
@@ -239,6 +262,103 @@ class Camp extends Phaser.Scene {
   >();
   capacity = 18;
   room?: Room;
+  location = locations[12];
+  terrain: Pic[] = [];
+  ore: ReturnType<typeof populate>["ore"] = [];
+  floorGates!: ReturnType<typeof interiors>;
+  lootedFloors = new Set<Room>();
+  cleared = new Set<number>();
+  floorReturn?: { room?: Room; entry: Spot };
+  enterLocation(next: Location) {
+    if (this.location !== next) this.visibleCenter.x = 9999;
+    this.location = next;
+    for (const [id, pic] of this.terrain.entries()) {
+      if (id === next.id && !pic.displayList) pic.addToDisplayList();
+      else if (id !== next.id && pic.displayList) pic.removeFromDisplayList();
+    }
+    this.cameras.main.setBounds(next.left, next.top, roomW, roomH);
+  }
+  safeEntry(point: Spot, room: Location) {
+    for (let radius = 0; radius <= 128; radius += 8) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [-1, 1],
+        [1, -1],
+        [-1, -1],
+      ]) {
+        const x = point.x + dx * radius,
+          y = point.y + dy * radius;
+        if (
+          x > room.left + 6 &&
+          x < room.right - 6 &&
+          y > room.top + 6 &&
+          y < room.bottom - 6 &&
+          !wet(x, y) &&
+          !this.obstacles.some((a) => overlaps(a, x, y))
+        )
+          return { x, y };
+      }
+    }
+    return point;
+  }
+  crossExit(exit: NonNullable<ReturnType<typeof exitTo>>, leader: Player) {
+    const previous = this.location;
+    const wasCleared = !this.enemies.some(
+      (e) => !e.floor && !e.stalker && locationAt(e.x, e.y) === previous,
+    );
+    if (wasCleared) this.cleared.add(previous.id);
+    for (const e of this.enemies) {
+      if (e.floor || e.boss >= 0) continue;
+      if (
+        e.following ||
+        e.stalker ||
+        (locationAt(e.x, e.y) === previous &&
+          e.key === "dead" &&
+          (e.alertUntil > this.elapsed || dist(e, leader) < 108))
+      ) {
+        e.following = { time: this.elapsed + 1.5, entry: exit.entry };
+        e.pic.setVisible(false);
+        e.shadow.setVisible(false);
+      }
+    }
+    this.enterLocation(exit.room);
+    this.goal = undefined;
+    this.warning.clear();
+    for (const p of this.players) {
+      const offset = p === leader ? 0 : 24;
+      const eastWest = exit.room.row === previous.row;
+      Object.assign(
+        p,
+        this.safeEntry(
+          {
+            x:
+              exit.entry.x +
+              (eastWest ? Math.sign(previous.x - exit.room.x) * -offset : 0),
+            y:
+              exit.entry.y +
+              (eastWest ? 0 : Math.sign(previous.y - exit.room.y) * -offset),
+          },
+          exit.room,
+        ),
+      );
+    }
+    this.cameras.main.centerOn(leader.x, leader.y).fadeIn(140, 24, 24, 32);
+  }
+  tickPursuit() {
+    for (const e of this.enemies) {
+      if (!e.following || e.following.time > this.elapsed) continue;
+      const entry = this.safeEntry(e.following.entry, this.location);
+      Object.assign(e, entry);
+      e.following = undefined;
+      if (e.guard) e.guard = { ...entry };
+      e.alertUntil = this.elapsed + 12;
+    }
+  }
   bunkerLoot = false;
   scrap = 0;
   tools = 0;
@@ -278,9 +398,11 @@ class Camp extends Phaser.Scene {
   }
   create() {
     paint(this);
-    ground(this);
+    this.terrain = ground(this);
+    this.enterLocation(this.location);
     const map = populate(this);
     this.trees = map.trees;
+    this.ore = map.ore;
     this.roofs = map.roofs;
     this.generator = this.pic(-146, -26, "generator");
     for (const x of [-145, 145])
@@ -299,7 +421,30 @@ class Camp extends Phaser.Scene {
     this.campObstacles = this.obstacles.filter(
       (a) => Math.abs(a.x) < 330 && Math.abs(a.y) < 310,
     );
-    interiors(this);
+    this.floorGates = interiors(this);
+    for (const [id, floor] of Object.entries(rooms)) {
+      if (floor.enemy)
+        this.spawn(
+          floor.enemy.x,
+          floor.enemy.y,
+          "dead",
+          -1,
+          false,
+          floor.enemy,
+          id,
+        );
+    }
+    for (const cell of locations) {
+      if (cell.biome === "camp" || cell.biome === "city") continue;
+      const anchor = this.safeEntry({ x: cell.x + 130, y: cell.y - 72 }, cell);
+      const key =
+        cell.biome === "ruins" || cell.biome === "ridge"
+          ? "bones"
+          : cell.biome === "river"
+            ? "dead"
+            : "orc";
+      this.spawn(anchor.x, anchor.y, key, -1, false, anchor);
+    }
     for (const plot of stations)
       if (projects[plot.key]) {
         const building = map.put(plot.x, plot.y, "plot");
@@ -377,7 +522,7 @@ class Camp extends Phaser.Scene {
     this.scenery = this.children.list.filter(
       (obj) =>
         obj instanceof Phaser.GameObjects.Image &&
-        obj.texture.key !== "land" &&
+        !obj.texture.key.startsWith("land-") &&
         !this.enemies.some((e) => obj === e.pic || obj === e.shadow),
     ) as Pic[];
     this.scenery.push(...map.scenery);
@@ -403,9 +548,7 @@ class Camp extends Phaser.Scene {
     this.textures.addCanvas("lightmap", this.shade.canvas);
     this.veil = this.add.image(0, 0, "lightmap").setDepth(2500).setOrigin(0.5);
     // Scale the complete native pixel buffer 3x, including lights and camera motion.
-    this.cameras.main
-      .setBounds(-halfW, -halfH, halfW * 2, halfH * 2)
-      .setRoundPixels(true);
+    this.cameras.main.setRoundPixels(true);
     window.addEventListener("resize", () =>
       this.scale.resize(Math.ceil(innerWidth / 3), Math.ceil(innerHeight / 3)),
     );
@@ -492,6 +635,7 @@ class Camp extends Phaser.Scene {
     boss = -1,
     stalker = false,
     guard?: Spot,
+    floor?: Room,
   ) {
     const hp = boss >= 0 ? 15 : 3 + Math.min(5, this.day - 1);
     const pic = this.pic(x, y, key + 0);
@@ -505,6 +649,7 @@ class Camp extends Phaser.Scene {
       max: hp,
       stalker,
       guard,
+      floor,
       phase: x + y,
       alertUntil: 0,
       boss,
@@ -691,116 +836,109 @@ class Camp extends Phaser.Scene {
       btn("Карта мира", "5", () => this.menu("map"));
     }
     if (page === "map") {
-      const c = canvas(halfW * 0.4, halfH * 0.4);
+      const tileW = 124,
+        tileH = 93;
+      const c = canvas(tileW * 5, tileH * 5);
+      c.canvas.setAttribute("aria-label", "Тактическая карта из 25 комнат");
       dialog.append(c.canvas);
+      const stalker = this.enemies.find((e) => e.stalker);
+      const danger =
+        !!stalker &&
+        (!!stalker.following ||
+          dist(stalker, this.room ? this.returnPoint : this.players[0]) < 250);
       const draw = () => {
-        c.drawImage(
-          this.textures.get("land").getSourceImage() as HTMLCanvasElement,
-          0,
-          0,
-          c.canvas.width,
-          c.canvas.height,
-        );
-        c.font = '15px "Pixelify Sans"';
-        c.textAlign = "center";
-        c.lineWidth = 3;
-        c.strokeStyle = "#231826";
-        const label = (
-          x: number,
-          y: number,
-          name: string,
-          color = "#ffefcb",
-        ) => {
-          c.strokeText(name, x, y);
-          c.fillStyle = color;
-          c.fillText(name, x, y);
-        };
-        const dot = (p: Spot, color: string, title = "") => {
-          const x = Math.round((halfW + p.x) / 5),
-            y = Math.round((halfH + p.y) / 5);
-          c.fillStyle = "#221d2a";
-          c.fillRect(x - 5, y - 5, 10, 10);
-          c.fillStyle = color;
-          c.fillRect(x - 3, y - 3, 6, 6);
-          if (title) label(x, p === fire ? y - 12 : y + 21, title);
-        };
-        for (const t of this.trees) {
-          if (t.hp > 0) {
-            c.fillStyle = "#16342577";
-            c.fillRect(
-              Math.floor((t.x + halfW) / 5),
-              Math.floor((t.y + halfH) / 5),
-              3,
-              3,
+        for (const cell of locations) {
+          const x = cell.col * tileW,
+            y = cell.row * tileH;
+          c.fillStyle = "#22182a";
+          c.fillRect(x, y, tileW, tileH);
+          c.drawImage(
+            this.terrain[cell.id].texture.getSourceImage() as HTMLCanvasElement,
+            x + 3,
+            y + 3,
+            tileW - 6,
+            tileH - 6,
+          );
+          c.fillStyle = "#241a29e8";
+          c.fillRect(x + 3, y + tileH - 23, tileW - 6, 20);
+          c.font = '12px "Pixelify Sans"';
+          c.textAlign = "center";
+          c.fillStyle = "#ffedc9";
+          c.fillText(cell.name, x + tileW / 2, y + tileH - 9, tileW - 10);
+          const boss = lairs.findIndex((a) => locationAt(a.x, a.y) === cell);
+          const cleared =
+            this.cleared.has(cell.id) || (boss >= 0 && this.slain.has(boss));
+          const badge = (index: number, label: string, color: string) => {
+            const bx = x + 7 + index * 20;
+            c.fillStyle = "#241a29";
+            c.fillRect(bx, y + 8, 17, 17);
+            c.fillStyle = color;
+            c.fillText(label, bx + 8, y + 20);
+          };
+          if (cleared) badge(0, "✓", "#a7efa1");
+          else if (boss >= 0) badge(0, "!", "#ff8c70");
+          if (
+            cell.biome === "city" ||
+            cell.biome === "camp" ||
+            locationAt(crypt.x, crypt.y) === cell
+          ) {
+            c.drawImage(
+              this.textures.get("house").getSourceImage() as HTMLCanvasElement,
+              x + tileW - 25,
+              y + 8,
+              17,
+              16,
             );
           }
+          if (cell === this.location) {
+            c.strokeStyle = danger ? "#ff674e" : "#ffcd68";
+            c.lineWidth = 3;
+            c.strokeRect(x + 4, y + 4, tileW - 8, tileH - 8);
+          }
+          for (const p of this.players) {
+            const at = this.room ? this.returnPoint : p;
+            if (locationAt(at.x, at.y) === cell)
+              badge(
+                p.id + 1,
+                p.id === 0 ? "P1" : "P2",
+                p.id === 0 ? "#ffe784" : "#8ae6ff",
+              );
+          }
+          if (
+            this.waypoint &&
+            locationAt(this.waypoint.x, this.waypoint.y) === cell
+          ) {
+            c.fillStyle = "#75ffff";
+            c.fillRect(x + tileW - 19, y + 33, 7, 7);
+          }
         }
-        for (const b of bridges) {
-          const x = Math.round((b.x + halfW) / 5),
-            y = Math.round((b.y + halfH) / 5);
-          c.fillStyle = "#4a2d21";
-          c.fillRect(
-            x - (b.vertical ? 4 : 11),
-            y - (b.vertical ? 11 : 4),
-            b.vertical ? 8 : 22,
-            b.vertical ? 22 : 8,
-          );
-          c.fillStyle = "#ffbd6d";
-          c.fillRect(
-            x - (b.vertical ? 2 : 10),
-            y - (b.vertical ? 10 : 2),
-            b.vertical ? 4 : 20,
-            b.vertical ? 20 : 4,
-          );
-        }
-        for (const [i, b] of blocks.entries()) {
-          const x = (b.x + halfW) / 5,
-            y = Math.round((b.y + halfH) / 5);
-          c.drawImage(
-            this.textures.get("roof" + i).getSourceImage() as HTMLCanvasElement,
-            x - 22,
-            y - 32,
-            44,
-            32,
-          );
-          label(x, y + 12, b.title);
-        }
-        label(115, 242, "Янтарный лес");
-        label(281, 80, "Глухие сосны");
-        label(480, 195, "Пепельные руины");
-        label(394, 105, "Ивовая река");
-        label(498, 300, "Разрушенный город");
-        label(127, 151, "Каменные гряды");
-        dot(crypt, "#69cfd2", "");
-        lairs.forEach((l, i) =>
-          dot(
-            l,
-            this.slain.has(i) ? "#889181" : "#ed4e4d",
-            this.slain.has(i) ? "Побеждён" : l.title,
-          ),
-        );
-        dot(fire, "#ffab40", "Лагерь");
-        this.players.forEach((p) =>
-          dot(this.room ? this.returnPoint : p, "#fff"),
-        );
-        if (this.waypoint) dot(this.waypoint, "#56ffff");
       };
       draw();
-      c.canvas.onclick = (e) => {
+      c.canvas.onclick = (event) => {
         const rect = c.canvas.getBoundingClientRect();
-        const pt = {
-          x: ((e.clientX - rect.left) * halfW * 2) / rect.width - halfW,
-          y: ((e.clientY - rect.top) * halfH * 2) / rect.height - halfH,
-        };
+        const col = clamp(
+          Math.floor((5 * (event.clientX - rect.left)) / rect.width),
+          0,
+          4,
+        );
+        const row = clamp(
+          Math.floor((5 * (event.clientY - rect.top)) / rect.height),
+          0,
+          4,
+        );
+        const cell = locations[row * 5 + col];
         this.waypoint =
-          this.waypoint && dist(this.waypoint, pt) < 48 ? undefined : pt;
+          this.waypoint && locationAt(this.waypoint.x, this.waypoint.y) === cell
+            ? undefined
+            : { x: cell.x, y: cell.roadY };
         draw();
       };
       text(
-        "Щелчок — поставить или снять метку • Белый квадрат — вы<br>Хранители — " +
-          this.slain.size +
-          " / 3 • Бирюзовый квадрат — бункер",
+        danger
+          ? "Преследователь рядом. Держитесь света!"
+          : "Щелчок по комнате ставит или снимает метку",
       );
+      text("Домик — здание • ! — хранитель • ✓ — зачищено");
     }
     if (page === "build") {
       text(
@@ -1009,6 +1147,7 @@ class Camp extends Phaser.Scene {
   }
   transition(room: Room | undefined, origin: Spot) {
     this.room = room;
+    this.visibleCenter.x = 9999;
     this.goal = undefined;
     this.returnPoint = { x: origin.x, y: origin.y };
     this.players.forEach((p, i) => {
@@ -1017,20 +1156,69 @@ class Camp extends Phaser.Scene {
       p.ifr = 1.5;
     });
     this.cameras.main.setBackgroundColor(room ? "#17131d" : "#263f32");
-    if (room) this.cameras.main.removeBounds().centerOn(rooms[room].x, 0);
-    else this.cameras.main.setBounds(-halfW, -halfH, halfW * 2, halfH * 2);
+    if (room) {
+      this.cameras.main.removeBounds().centerOn(rooms[room].x, 0);
+      for (const pic of this.terrain)
+        if (pic.displayList) pic.removeFromDisplayList();
+    } else this.enterLocation(locationAt(origin.x, origin.y));
     this.cameras.main.fadeIn(180, 23, 19, 29);
     this.veil.setVisible(false);
     this.warning.clear();
     this.hud();
   }
   interiorProp(p: Player) {
-    return this.room && rooms[this.room].props.find((a) => dist(a, p) < 29);
+    if (!this.room) return;
+    const id = this.room;
+    return rooms[id].props
+      .filter(
+        (a) =>
+          dist(a, p) < 25 &&
+          (a.key !== "reinforced" || this.floorGates.get(id)?.visible),
+      )
+      .sort((a, b) => dist(a, p) - dist(b, p))[0];
+  }
+  floorBounds(id: Room, x: number, y: number) {
+    return Math.abs(x - rooms[id].x) < 82 && y > -40 && y < 59;
   }
   useInterior(p: Player) {
     const prop = this.interiorProp(p);
     if (!prop) return;
     switch (prop.key) {
+      case "stairs":
+        if (this.floorReturn) {
+          const { room, entry } = this.floorReturn;
+          this.floorReturn = undefined;
+          this.transition(room, this.returnPoint);
+          this.players.forEach((p, i) => {
+            p.x = entry.x + i * 8;
+            p.y = entry.y;
+          });
+        } else if (prop.target) this.openFloor(prop.target, { x: p.x, y: p.y });
+        break;
+      case "reinforced": {
+        const id = this.room!;
+        if (!this.tools && p.gear !== 0)
+          return this.say("Нужен топор (1) или инструменты");
+        rooms[id].walls![2].solid = false;
+        this.floorGates.get(id)?.setVisible(false);
+        this.burst(prop, 0xca9b62);
+        this.soundFX.tone(210, 70);
+        this.say("Проход открыт");
+        break;
+      }
+      case "shelf":
+      case "locker": {
+        const id = this.room!;
+        if (this.lootedFloors.has(id)) return this.say("Тайник уже пуст");
+        if (this.floorGates.get(id)?.visible)
+          return this.say("Сначала разберите баррикаду");
+        this.lootedFloors.add(id);
+        this.scrap += 4;
+        this.tools += 2;
+        this.parts += 2;
+        this.say("Металлолом +4 • Инструменты +2 • Детали генератора +2");
+        break;
+      }
       case "mat":
       case "exitDoor":
         this.transition(undefined, this.returnPoint);
@@ -1068,6 +1256,16 @@ class Camp extends Phaser.Scene {
         break;
     }
   }
+  openFloor(target: Room, entry: Spot) {
+    const previous = this.room;
+    this.floorReturn = { room: previous, entry };
+    this.transition(target, previous ? this.returnPoint : entry);
+    const stairs = rooms[target].props[0];
+    this.players.forEach((p, i) => {
+      p.x = stairs.x + i * 8;
+      p.y = stairs.y - 13;
+    });
+  }
   say(s: string) {
     this.alert = 2.2;
     $("notice").textContent = s;
@@ -1084,6 +1282,10 @@ class Camp extends Phaser.Scene {
   interact(p?: Player) {
     if (!p || p.hp <= 0) return;
     if (this.room) return this.useInterior(p);
+    const stairs = floorEntries.find(
+      (entry) => dist(entry, p) < 25 && indoors(p),
+    );
+    if (stairs) return this.openFloor(stairs.target, { x: p.x, y: p.y });
     if (dist(p, crypt) < 27) return this.transition("crypt", crypt);
     const cache = this.cityLoot.find((c) => dist(c.spot, p) < 24);
     if (cache) {
@@ -1322,17 +1524,41 @@ class Camp extends Phaser.Scene {
     } else this.storage += 3;
   }
   action(p: Player) {
-    if (p.hp <= 0 || p.cd > 0 || this.room) return;
+    if (p.hp <= 0 || p.cd > 0) return;
     const e = this.enemies
       .filter(
         (e) =>
+          !e.following &&
+          e.floor === this.room &&
+          (this.room || locationAt(e.x, e.y) === this.location) &&
           dist(e, p) < (p.gear === 1 ? 46 : 34) &&
-          (!e.guard || indoors(e) === indoors(p)),
+          (!e.guard || indoors(e) === indoors(p)) &&
+          !rooms[this.room ?? ""]?.walls?.some((w) =>
+            overlaps(w, (e.x + p.x) / 2, (e.y + p.y) / 2),
+          ),
       )
       .sort((a, b) => dist(a, p) - dist(b, p))[0];
     const t = this.trees
       .filter((t) => t.hp > 0 && Math.abs(t.x - p.x) < 34 && dist(t, p) < 34)
       .sort((a, b) => dist(a, p) - dist(b, p))[0];
+    const node =
+      !this.room && this.ore.find((n) => n.hp > 0 && dist(p, n) < 33);
+    if (!e && node) {
+      p.cd = 0.39;
+      this.burst(node, 0xd3c2a6);
+      this.soundFX.tone(410, 92, 0.2, 0.11, 0, "triangle");
+      if (--node.hp === 0) {
+        node.pic.setTint(0x665d62);
+        if (node.key === "ironOre") {
+          this.scrap += 3;
+          this.say("Железная руда переработана • металлолом +3");
+        } else {
+          this.coins += 6;
+          this.say("Камень продан • +6 золота");
+        }
+      }
+      return;
+    }
     let target = e || t;
     if (target) {
       p.flip = target.x < p.x;
@@ -1340,7 +1566,12 @@ class Camp extends Phaser.Scene {
     }
     p.cd = 0.39;
     for (const zombie of this.enemies)
-      if (zombie.guard && dist(p, zombie) < (t || e ? 320 : 235))
+      if (
+        zombie.guard &&
+        !zombie.following &&
+        zombie.floor === this.room &&
+        dist(p, zombie) < (t || e ? 320 : 235)
+      )
         zombie.alertUntil = this.elapsed + 8;
     if (e) {
       if (e.stalker) {
@@ -1352,7 +1583,11 @@ class Camp extends Phaser.Scene {
       this.burst(e, 0xff5d39);
       this.freeze = 0.035;
       walk(e, p, -7);
-      if (e.guard) unstick(e, this.cityObstacles);
+      if (e.floor)
+        unstick(e, rooms[e.floor].walls ?? [], (x, y) =>
+          this.floorBounds(e.floor!, x, y),
+        );
+      else if (e.guard) unstick(e, this.cityObstacles);
       if (e.boss >= 0)
         this.say(lairs[e.boss].title + " • " + Math.max(0, e.hp) + " ОЗ");
       if (e.hp <= 0) {
@@ -1416,6 +1651,11 @@ class Camp extends Phaser.Scene {
         ? this.nearbyObstacles
         : this.obstacles;
     if (!this.room) unstick(p, local);
+    else
+      unstick(p, rooms[this.room].walls ?? [], (x, y) =>
+        this.floorBounds(this.room!, x, y),
+      );
+    const exterior = this.location;
     const moving = !!(x || y);
     if (moving) {
       let len = Math.hypot(x, y),
@@ -1424,9 +1664,13 @@ class Camp extends Phaser.Scene {
       if (x) p.flip = x < 0;
       const valid = (x: number, y: number) =>
         this.room
-          ? Math.abs(x - rooms[this.room].x) < 82 && y > -40 && y < 59
-          : Math.abs(x) < halfW - 8 &&
-            Math.abs(y) < halfH - 8 &&
+          ? this.floorBounds(this.room, x, y) &&
+            !rooms[this.room].walls?.some((w) => overlaps(w, x, y))
+          : (!!exitTo(exterior, x, y) ||
+              (x >= exterior.left &&
+                x < exterior.right &&
+                y >= exterior.top &&
+                y < exterior.bottom)) &&
             !wet(x, y) &&
             !local.some((a) => overlaps(a, x, y)) &&
             !this.players.some(
@@ -1439,6 +1683,10 @@ class Camp extends Phaser.Scene {
             );
       if (valid(p.x + (x / len) * step, p.y)) p.x += (x / len) * step;
       if (valid(p.x, p.y + (y / len) * step)) p.y += (y / len) * step;
+    }
+    if (!this.room) {
+      const exit = exitTo(exterior, p.x, p.y);
+      if (exit) this.crossExit(exit, p);
     }
     if (is(p.id ? "KeyK" : "Space")) this.action(p);
     const side = p.flip ? -1 : 1,
@@ -1654,7 +1902,7 @@ class Camp extends Phaser.Scene {
       const inside = this.players.some(
         (p) =>
           p.hp > 0 &&
-          Math.abs(roof.x - p.x) < 110 &&
+          Math.abs(roof.x - p.x) < roof.width / 2 - 2 &&
           p.y < roof.y + 5 &&
           p.y > roof.y - 144,
       );
@@ -1674,6 +1922,36 @@ class Camp extends Phaser.Scene {
       .filter((p) => p.hp > 0)
       .sort((a, b) => dist(a, e) - dist(b, e))[0];
     if (!p) return;
+    const active =
+      !e.following &&
+      e.floor === this.room &&
+      (e.floor || locationAt(e.x, e.y) === this.location);
+    e.pic.setVisible(!!active);
+    e.shadow.setVisible(!!active);
+    if (!active) return;
+    if (e.floor) {
+      const walls = rooms[e.floor].walls ?? [];
+      const next = { x: e.x, y: e.y };
+      walk(next, p, dt * 28);
+      if (!walls.some((w) => overlaps(w, next.x, e.y))) e.x = next.x;
+      if (!walls.some((w) => overlaps(w, e.x, next.y))) e.y = next.y;
+      e.pic
+        .setPosition(e.x, e.y)
+        .setDepth(e.y)
+        .setFlipX(p.x < e.x)
+        .setTexture("dead" + (Math.floor(this.elapsed * 8) % 8));
+      e.shadow.setPosition(e.x, e.y + 5);
+      e.cd -= dt;
+      if (
+        e.cd <= 0 &&
+        dist(e, p) < 14 &&
+        !walls.some((w) => overlaps(w, (p.x + e.x) / 2, (p.y + e.y) / 2))
+      ) {
+        this.damage(p, 1);
+        e.cd = 1.3;
+      }
+      return;
+    }
     let d = dist(e, p);
     e.cd -= dt;
     const boss = e.boss >= 0;
@@ -1683,6 +1961,8 @@ class Camp extends Phaser.Scene {
       this.fuel > 0 &&
       this.buildings.house === 3 &&
       this.lamps.find((l) => dist(e, l) < 88);
+    if (e.guard && e.key === "dead" && d < 105 && dist(p, e.guard) < 133)
+      e.alertUntil = this.elapsed + 3;
     const hunting = e.alertUntil > this.elapsed;
     if (e.guard && !hunting && d > 500 && dist(e, e.guard) < 66) return;
     if (e.guard && !hunting && (d > 105 || dist(p, e.guard) > 133)) {
@@ -1795,6 +2075,8 @@ class Camp extends Phaser.Scene {
         e.cd = 1;
       }
     }
+    e.x = clamp(e.x, this.location.left + 1, this.location.right - 1);
+    e.y = clamp(e.y, this.location.top + 1, this.location.bottom - 1);
     if (e.guard) {
       const blocked = (x: number, y: number) =>
         wet(x, y) || this.cityObstacles.some((o) => overlaps(o, x, y));
@@ -1849,7 +2131,22 @@ class Camp extends Phaser.Scene {
       this.say("Наступила ночь • держитесь света");
       this.raid = 0;
       const p = this.players[0];
-      this.spawn(p.x - 170, p.y - 128, "bones", -1, true);
+      const entry = this.safeEntry(
+        {
+          x: clamp(
+            p.x - 170,
+            this.location.left + 18,
+            this.location.right - 18,
+          ),
+          y: clamp(
+            p.y - 128,
+            this.location.top + 18,
+            this.location.bottom - 18,
+          ),
+        },
+        this.location,
+      );
+      this.spawn(entry.x, entry.y, "bones", -1, true);
       this.soundFX.tone(180, 32, 2, 0.19, 0, "triangle");
     }
     if (this.night) {
@@ -1860,8 +2157,16 @@ class Camp extends Phaser.Scene {
         for (let i = 0; i < Math.min(4, 1 + Math.floor(this.day / 2)); i++) {
           let a = Math.random() * 6.28;
           this.spawn(
-            p.x + Math.cos(a) * 178,
-            p.y + Math.sin(a) * 178,
+            clamp(
+              p.x + Math.cos(a) * 178,
+              this.location.left + 14,
+              this.location.right - 14,
+            ),
+            clamp(
+              p.y + Math.sin(a) * 178,
+              this.location.top + 14,
+              this.location.bottom - 14,
+            ),
             ["dead", "orc", "bones"][Math.floor(Math.random() * 3)],
           );
         }
@@ -1921,7 +2226,7 @@ class Camp extends Phaser.Scene {
         reveal(p, p.gear === 2 ? 83 : 40, 0.82);
       }
     for (const e of this.enemies)
-      if (e.stalker) {
+      if (e.stalker && !e.following && locationAt(e.x, e.y) === this.location) {
         c.fillStyle = "#ff3039";
         c.globalCompositeOperation = "source-over";
         for (let j of [-3, 3])
@@ -2022,11 +2327,21 @@ class Camp extends Phaser.Scene {
     }
     const station = this.nearest(p);
     const prop = this.interiorProp(p);
+    const floor = floorEntries.find((s) => dist(s, p) < 25 && indoors(p));
+    const ore = this.ore.find((n) => n.hp > 0 && dist(n, p) < 33);
     const cache = this.cityLoot.find((c) => dist(c.spot, p) < 24);
     let prompt = "";
     if (this.room) {
       if (prop) prompt = "E • " + prop.action;
-    } else if (cache) {
+    } else if (floor)
+      prompt =
+        "E • " +
+        (floor.basement ? "Спуститься в подвал" : "Подняться на 2-й этаж");
+    else if (ore)
+      prompt =
+        "Space • " +
+        (ore.key === "ironOre" ? "Добыть железную руду" : "Добыть камень");
+    else if (cache) {
       if (!cache.opened) prompt = "E • Обыскать " + cache.spot.name;
     } else if (dist(p, crypt) < 27) prompt = "E • Спуститься в бункер";
     else if (station === fire)
@@ -2088,7 +2403,11 @@ class Camp extends Phaser.Scene {
     this.alert -= dt;
     this.timer -= dt;
     if (!this.room) {
+      const leader = this.players.find((p) => p.hp > 0);
+      if (leader && locationAt(leader.x, leader.y) !== this.location)
+        this.enterLocation(locationAt(leader.x, leader.y));
       this.nightfall(dt);
+      this.tickPursuit();
       for (const t of this.regrowing)
         if (t.hp <= 0 && t.respawn < this.elapsed) {
           this.regrowing.delete(t);
@@ -2097,7 +2416,11 @@ class Camp extends Phaser.Scene {
           t.pic.setTexture("tree" + t.kind);
         }
     }
-    for (const p of this.players) if (p.hp > 0) this.move(p, dt);
+    const oldRoom = this.location;
+    for (const p of this.players) {
+      if (p.hp > 0) this.move(p, dt);
+      if (oldRoom !== this.location) break;
+    }
     const alive = this.players.filter((p) => p.hp > 0);
     const x = Math.round(Phaser.Math.Average(alive.map((p) => p.x))),
       y = Math.round(Phaser.Math.Average(alive.map((p) => p.y)));
@@ -2107,6 +2430,7 @@ class Camp extends Phaser.Scene {
         this.scale.width >= 230 ? rooms[this.room].x : x,
         this.scale.height >= 185 ? 0 : y,
       );
+      for (const e of [...this.enemies]) this.enemy(e, dt);
       this.marker.setPosition(this.players[0].x, this.players[0].y - 21);
       this.hud();
       return;
