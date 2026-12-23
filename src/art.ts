@@ -308,6 +308,26 @@ export function paint(s: Phaser.Scene) {
     box(1, 0, 8, 5, ink);
     box(2, 1, 6, 3, "#edb75f");
   });
+  for (const side of [false, true]) {
+    art(
+      side ? "gateSide" : "gate",
+      side ? 12 : 38,
+      side ? 53 : 27,
+      ({ box, line }) => {
+        const w = side ? 12 : 38,
+          h = side ? 53 : 27;
+        box(0, 0, w, h, ink);
+        for (let x = 2; x < w - 1; x += 5) {
+          box(x, 2, 4, h - 4, "#9d6243");
+          box(x, 2, 1, h - 4, "#d98d58");
+        }
+        box(1, 6, w - 2, 3, "#584047");
+        box(1, h - 10, w - 2, 3, "#584047");
+        line(3, h - 6, w - 5, 4, "#d5a171", 2);
+        box(w - 8, Math.floor(h / 2), 5, 4, "#dac182");
+      },
+    );
+  }
   art("fenceSide", 11, 26, ({ box }) => {
     box(0, 0, 11, 26, ink);
     box(1, 1, 9, 24, "#673733");
@@ -399,6 +419,19 @@ export function paint(s: Phaser.Scene) {
     line(38, 11, 38, 23, "#61382c", 2);
     line(31, 16, 43, 16, "#ffda84", 2);
     line(37, 10, 37, 22, "#ffda84", 2);
+  });
+  art("scaffold", 74, 45, ({ box, line }, c) => {
+    const plot = s.textures.get("plot").getSourceImage() as HTMLCanvasElement;
+    c.drawImage(plot, 0, 11);
+    for (const x of [6, 41, 64]) {
+      box(x, 4, 5, 39, ink);
+      box(x + 1, 5, 3, 36, "#aa7047");
+      box(x + 1, 6, 1, 32, "#dea95e");
+    }
+    box(6, 5, 62, 5, "#94654b");
+    box(6, 5, 62, 1, "#e9b377");
+    line(9, 34, 41, 9, "#b88252", 3);
+    line(42, 34, 65, 10, "#b88252", 3);
   });
   art("trim2", 28, 24, ({ box }) => {
     box(1, 1, 26, 21, "#422b32");

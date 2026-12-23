@@ -33,7 +33,17 @@ import {
   unstick,
   cliffWalls,
   fenceLayout,
+  type FenceSection,
 } from "./world";
+import {
+  carryLimit,
+  equipmentCost,
+  equipmentNames,
+  lanternReach,
+  swingTime,
+  type Equipment,
+  type Upgrade,
+} from "./equipment";
 import { ForestAudio } from "./audio";
 import { clearSight, newStalker, stalkerWalk, type Stalker } from "./stalker";
 type Pic = Phaser.GameObjects.Image;
@@ -50,6 +60,7 @@ type Player = Spot & {
   flip: boolean;
   wood: number;
   gear: number;
+  equipment: Equipment;
 };
 type Enemy = Spot & {
   pic: Pic;
@@ -203,7 +214,7 @@ class Camp extends Phaser.Scene {
     this.activeTrees = this.trees.filter((t) => t.pic.displayList);
     this.activeOccluders = this.occluders.filter((a) => a.displayList);
   }
-  walls: Pic[] = [];
+  fencePictures = new Map<FenceSection, Pic[]>();
   logs: Pic[] = [];
   output: Pic[] = [];
   saw!: Pic;
@@ -228,7 +239,7 @@ class Camp extends Phaser.Scene {
   visitorCount = 0;
   fence = fenceLayout();
   posts: Pic[] = [];
-  damagedAt: Spot = { x: -72, y: 122 };
+  workerObstacles: Collider[] = [];
   fixtures = stations.map(fixture);
   marker!: Pic;
   flame!: Pic;
@@ -262,7 +273,7 @@ class Camp extends Phaser.Scene {
       collider: Collider;
     }
   >();
-  capacity = 18;
+  contributions: Record<string, ReturnType<Camp["projectCost"]>> = {};
   room?: Room;
   location = locations[12];
   terrain: Pic[] = [];
@@ -393,7 +404,7 @@ class Camp extends Phaser.Scene {
   obstacles: Collider[] = [];
   cityObstacles: Collider[] = [];
   returnPoint: Spot = { x: 0, y: 0 };
-  health = 0;
+
   chopped = 0;
   sold = 0;
   slain = new Set<number>();
@@ -524,14 +535,23 @@ class Camp extends Phaser.Scene {
       );
     for (let i = 0; i < 5; i++)
       this.logs.push(this.pic(67, -25 - i * 5, "log"));
-    for (const panel of this.fence.panels)
-      this.walls.push(
-        this.pic(
-          panel.x,
-          panel.y,
-          panel.side ? "fenceSide" : "wall",
-        ).setVisible(false),
+    for (const section of this.fence.sections)
+      this.fencePictures.set(
+        section,
+        section.panels.map((panel) =>
+          this.pic(
+            panel.x,
+            panel.y,
+            section.side ? "fenceSide" : "wall",
+          ).setVisible(false),
+        ),
       );
+    this.workerObstacles = this.campObstacles.filter(
+      (wall) =>
+        !this.fence.sections.some(
+          (section) => section.gate && section.wall === wall,
+        ),
+    );
     for (const post of this.fence.posts)
       this.posts.push(this.pic(post.x, post.y, "gatePost").setVisible(false));
     this.scenery = this.children.list.filter(
@@ -626,6 +646,7 @@ class Camp extends Phaser.Scene {
       angle: 0,
       wood: 0,
       gear: 0,
+      equipment: { axe: 0, bag: 0, lantern: 0 },
     });
   }
   worker(job: number, x: number, y: number): Worker {
@@ -759,6 +780,8 @@ class Camp extends Phaser.Scene {
       this.say("Игрок 2 в лагере • стрелки / K / L");
     }
     if (/^Digit[1-5]$/.test(k)) this.select(Number(k[5]) - 1);
+    if (/^Digit[7-9]$/.test(k) && this.players[1])
+      this.players[1].gear = Number(k[5]) - 7;
     if (k === "KeyE" || k === "KeyL")
       this.interact(this.players[k === "KeyE" ? 0 : 1]);
   }
@@ -847,7 +870,10 @@ class Camp extends Phaser.Scene {
           this.menu("");
           this.press("KeyP");
         });
-      else text("Игрок 2 • Стрелки, K — рубка и бой, L — действие");
+      else
+        text(
+          "Игрок 2 • Стрелки, K — рубка и бой, L — действие, 7–9 — снаряжение",
+        );
       btn("Мастерская", "4", () => this.menu("build"));
       btn("Карта мира", "5", () => this.menu("map"));
     }
@@ -974,7 +1000,7 @@ class Camp extends Phaser.Scene {
       const p = this.players.find((p) => p.hp > 0)!;
       for (const [key, project] of Object.entries(projects)) {
         const level = this.buildings[key],
-          { wood, gold, boards } = this.projectCost(key);
+          started = this.contributions[key];
         const nearby = dist(p, stations.find((a) => a.key === key)!) < 48;
         btn(
           project.name +
@@ -994,7 +1020,7 @@ class Camp extends Phaser.Scene {
             ? "Готово"
             : level === 0 && !nearby
               ? "Участок"
-              : this.costLabel(key),
+              : (started ? "Осталось " : "Взнос ") + this.costLabel(key),
           () => {
             this.upgrade(key, p);
             this.menu("build");
@@ -1002,27 +1028,18 @@ class Camp extends Phaser.Scene {
           !!this.room ||
             level >= 3 ||
             (!level && !nearby) ||
-            !this.hasMaterials(key) ||
-            this.coins < gold ||
-            this.boards < boards ||
-            p.wood + this.storage < wood,
+            !this.canContribute(key, p),
         );
       }
-      const hearth = this.levels[2],
-        hearthCost = 8 + hearth * 5;
+      const hearth = this.levels[2];
       btn(
-        "Костёр • Ур. " + hearth,
-        hearth === 3 ? "Готово" : hearthCost + " золота / 2 доски",
+        "Костёр • Усиление " + hearth + "/3",
+        hearth === 3 ? "Готово" : this.costLabel("pit"),
         () => {
-          this.coins -= hearthCost;
-          this.boards -= 2;
-          this.levels[2]++;
+          this.upgrade("pit", p);
           this.menu("build");
         },
-        !!this.room ||
-          hearth >= 3 ||
-          this.coins < hearthCost ||
-          this.boards < 2,
+        !!this.room || hearth >= 3 || !this.canContribute("pit", p),
       );
       const staff = ["Дровосек", "Носильщик", "Ремонтник"];
       staff.forEach((name, i) => {
@@ -1064,7 +1081,15 @@ class Camp extends Phaser.Scene {
       collider.solid = built && key !== "walls";
       label.setVisible(!built);
       building
-        .setTexture(built ? (key === "walls" ? "sign" : key) : "plot")
+        .setTexture(
+          built
+            ? key === "walls"
+              ? "sign"
+              : key
+            : this.contributions[key]
+              ? "scaffold"
+              : "plot",
+        )
         .setDepth(built ? building.y : -1300);
       detail
         .setTexture(level === 3 ? "trim3" : "trim2")
@@ -1075,32 +1100,113 @@ class Camp extends Phaser.Scene {
     this.generator.setVisible(this.buildings.house >= 2);
     this.turrets.forEach((t) => t.setVisible(this.buildings.walls === 3));
     this.lamps.forEach((t) => t.setVisible(this.buildings.house === 3));
-    this.fence.walls.forEach(
-      (a) => (a.solid = this.buildings.walls > 0 && this.health > 0),
-    );
     for (const p of this.players) unstick(p, this.obstacles);
     for (const w of this.workers) w.destination = undefined;
   }
-  repair() {
-    this.health = 5 + this.buildings.walls * 4;
-    this.walls.forEach((w, i) => {
-      const side = this.fence.panels[i].side;
-      w.setVisible(true)
-        .setAlpha(1)
-        .setTexture(
-          side
-            ? "fenceSide"
-            : this.buildings.walls >= 2
-              ? "reinforced"
-              : "wall",
-        )
-        .setScale(this.buildings.walls === 3 ? 1.18 : 1);
-    });
-    this.posts.forEach((p) => p.setVisible(true));
-    this.fence.walls.forEach((a) => (a.solid = true));
-    for (const p of this.players) unstick(p, this.obstacles);
+  refreshSection(section: FenceSection) {
+    const built = section.max > 0,
+      alive = section.hp > 0;
+    section.wall.solid = built && alive && !section.open;
+    const texture =
+      section.gate && !section.open
+        ? section.side
+          ? "gateSide"
+          : "gate"
+        : section.side
+          ? "fenceSide"
+          : this.buildings.walls >= 2
+            ? "reinforced"
+            : "wall";
+    for (const pic of this.fencePictures.get(section) ?? []) {
+      pic
+        .setTexture(texture)
+        .setVisible(built)
+        .setAlpha(
+          !alive
+            ? 0.25
+            : section.open
+              ? 0.5
+              : 0.48 + (0.52 * section.hp) / section.max,
+        );
+      if (section.gate)
+        pic.setScale(section.open ? 0.55 : 1, section.open ? 0.67 : 1);
+    }
+  }
+  buildFence() {
+    for (const section of this.fence.sections) {
+      const max = (section.gate ? 6 : 8) + (this.buildings.walls - 1) * 4;
+      if (!section.max) section.hp = max;
+      else if (section.hp > 0) section.hp += max - section.max;
+      section.max = max;
+      this.refreshSection(section);
+    }
+    for (const post of this.posts) post.setVisible(true);
+    this.updateGates();
+  }
+  updateGates() {
+    if (!this.buildings.walls) return;
+    const friendly = [
+      ...(this.room ? [] : this.players.filter((p) => p.hp > 0)),
+      ...this.buyers,
+      ...this.workers,
+    ];
+    for (const gate of this.fence.sections) {
+      if (!gate.gate || !gate.hp) continue;
+      const open = friendly.some((p) => dist(p, gate) < 29);
+      if (gate.open !== open) {
+        gate.open = open;
+        this.refreshSection(gate);
+      }
+    }
+  }
+  sectionAt(p: Spot) {
+    if (!this.buildings.walls) return;
+    let closest: FenceSection | undefined,
+      distance = 30;
+    for (const section of this.fence.sections) {
+      const next = this.sectionDistance(section, p);
+      if (next < distance) {
+        distance = next;
+        closest = section;
+      }
+    }
+    return closest;
+  }
+  sectionDistance(section: FenceSection, p: Spot) {
+    const wall = section.wall;
+    return Math.hypot(
+      Math.max(0, Math.abs(wall.x - p.x) - wall.half),
+      Math.max(0, p.y - wall.y, wall.y - wall.depth - p.y),
+    );
+  }
+  repairSection(section: FenceSection) {
+    if (!section.max || section.hp >= section.max || !this.boards) return false;
+    const area = { ...section.wall, solid: true };
+    if (
+      !section.hp &&
+      !section.gate &&
+      [...this.players, ...this.buyers, ...this.workers, ...this.enemies].some(
+        (p) => overlaps(area, p.x, p.y),
+      )
+    )
+      return false;
+    this.boards--;
+    section.hp = Math.min(section.max, section.hp + 3);
+    if (section.gate && !section.wall.solid) section.open = true;
+    this.refreshSection(section);
+    this.updateGates();
+    return true;
   }
   projectCost(key: string) {
+    if (key === "pit")
+      return {
+        wood: 0,
+        gold: 8 + this.levels[2] * 5,
+        boards: 2,
+        scrap: 0,
+        tools: 0,
+        parts: 0,
+      };
     const l = this.buildings[key],
       p = projects[key];
     return {
@@ -1115,18 +1221,37 @@ class Camp extends Phaser.Scene {
           : 0,
     };
   }
-  hasMaterials(key: string) {
-    const c = this.projectCost(key);
-    return (
-      this.scrap >= c.scrap && this.tools >= c.tools && this.parts >= c.parts
+  remainingCost(key: string) {
+    const cost = this.projectCost(key),
+      paid = this.contributions[key];
+    if (paid)
+      for (const resource of Object.keys(cost) as (keyof typeof cost)[])
+        cost[resource] -= paid[resource];
+    return cost;
+  }
+  available(p: Player) {
+    return {
+      wood: p.wood + this.storage,
+      gold: this.coins,
+      boards: this.boards,
+      scrap: this.scrap,
+      tools: this.tools,
+      parts: this.parts,
+    };
+  }
+  canContribute(key: string, p: Player) {
+    const offer = this.remainingCost(key),
+      stock = this.available(p);
+    return (Object.keys(offer) as (keyof typeof offer)[]).some(
+      (k) => offer[k] > 0 && stock[k] > 0,
     );
   }
   costLabel(key: string) {
-    const { wood, gold, boards, scrap, tools, parts } = this.projectCost(key);
+    const { wood, gold, boards, scrap, tools, parts } = this.remainingCost(key);
     return [
       wood && wood + " брёвен",
+      gold && gold + " золота",
       boards && boards + " досок",
-      gold + " золота",
       scrap && "металл " + scrap,
       tools && "инстр. " + tools,
       parts && "детали " + parts,
@@ -1135,31 +1260,41 @@ class Camp extends Phaser.Scene {
       .join(" / ");
   }
   upgrade(key: string, p: Player) {
-    const l = this.buildings[key];
-    if (l >= 3) return;
-    const { scrap, tools, parts } = this.projectCost(key);
-    const { wood, gold, boards } = this.projectCost(key);
-    if (
-      this.coins < gold ||
-      this.boards < boards ||
-      p.wood + this.storage < wood ||
-      !this.hasMaterials(key)
-    ) {
-      return this.say("Не хватает ресурсов • " + this.costLabel(key));
+    if ((key === "pit" ? this.levels[2] : this.buildings[key]) >= 3) return;
+    if (!this.canContribute(key, p))
+      return this.say("Нужны материалы • " + this.costLabel(key));
+    const remaining = this.remainingCost(key),
+      stock = this.available(p);
+    const paid = this.contributions[key] ?? {
+      wood: 0,
+      gold: 0,
+      boards: 0,
+      scrap: 0,
+      tools: 0,
+      parts: 0,
+    };
+    for (const k of Object.keys(remaining) as (keyof typeof remaining)[]) {
+      const amount = Math.min(remaining[k], stock[k]);
+      remaining[k] -= amount;
+      paid[k] += amount;
+      if (k === "wood") {
+        const carried = Math.min(p.wood, amount);
+        p.wood -= carried;
+        this.storage -= amount - carried;
+      } else if (k === "gold") this.coins -= amount;
+      else this[k] -= amount;
     }
-    const carried = Math.min(p.wood, wood);
-    p.wood -= carried;
-    this.storage -= wood - carried;
-    this.coins -= gold;
-    this.boards -= boards;
-    this.scrap -= scrap;
-    this.tools -= tools;
-    this.parts -= parts;
-    this.buildings[key]++;
-    if (key === "walls") this.repair();
+    this.contributions[key] = paid;
+    const completed = Object.values(remaining).every((amount) => amount === 0);
+    const name = key === "pit" ? "Костёр" : projects[key].name;
+    if (completed) {
+      delete this.contributions[key];
+      const level = key === "pit" ? ++this.levels[2] : ++this.buildings[key];
+      if (key === "walls") this.buildFence();
+      this.say(name + " • Ур. " + level);
+    } else this.say(name + " • внесён взнос. Осталось " + this.costLabel(key));
     this.refreshCamp();
-    this.say(projects[key].name + " • Ур. " + this.buildings[key]);
-    this.soundFX.tone(300, 850, 0.24);
+    this.soundFX.tone(300, completed ? 850 : 470, 0.22);
   }
   transition(room: Room | undefined, origin: Spot) {
     this.room = room;
@@ -1246,22 +1381,13 @@ class Camp extends Phaser.Scene {
         this.nightfall(0);
         break;
       case "chest":
-        if (this.capacity >= 36)
-          return this.say("Мешок уже расширен до предела");
-        if (this.boards < 4)
-          return this.say("Для расширения мешка нужны 4 доски");
-        this.boards -= 4;
-        this.capacity += 6;
-        this.say("Вместимость мешка • " + this.capacity + " брёвен");
+        this.upgradeEquipment(p, "bag");
         break;
       case "rack":
-        if (this.levels[0] >= 3) return this.say("Оружие улучшено до предела");
-        if (this.coins < 8 || this.boards < 3)
-          return this.say("Нужно 8 золота и 3 доски");
-        this.coins -= 8;
-        this.boards -= 3;
-        this.levels[0]++;
-        this.say("Урон топора и меча увеличен");
+        this.upgradeEquipment(p, "axe");
+        break;
+      case "lamp":
+        this.upgradeEquipment(p, "lantern");
         break;
       case "loot":
         if (this.bunkerLoot) return this.say("Тайник уже пуст");
@@ -1271,6 +1397,46 @@ class Camp extends Phaser.Scene {
         this.say("Тайник • 24 золота и 6 досок");
         break;
     }
+  }
+  equipmentOffer(p: Player, key: Upgrade) {
+    const lvl = p.equipment[key];
+    if (lvl >= 3) return equipmentNames[key] + " • максимум";
+    const { gold, boards } = equipmentCost(key, lvl);
+    const benefit =
+      key === "axe"
+        ? "+1 к рубке и урону топора"
+        : key === "bag"
+          ? "+6 брёвен"
+          : "+18 к дальности света";
+    return (
+      equipmentNames[key] +
+      " " +
+      lvl +
+      " → " +
+      (lvl + 1) +
+      " • " +
+      benefit +
+      " • " +
+      [gold && gold + " золота", boards + " досок"].filter(Boolean).join(" / ")
+    );
+  }
+  upgradeEquipment(p: Player, key: Upgrade) {
+    const lvl = p.equipment[key],
+      { gold, boards } = equipmentCost(key, lvl);
+    if (lvl >= 3 || this.coins < gold || this.boards < boards)
+      return this.say(this.equipmentOffer(p, key));
+    this.coins -= gold;
+    this.boards -= boards;
+    p.equipment[key]++;
+    this.say(
+      "Игрок " +
+        (p.id + 1) +
+        " • " +
+        equipmentNames[key] +
+        " улучшен до ур. " +
+        p.equipment[key],
+    );
+    this.soundFX.tone(340, 720);
   }
   openFloor(target: Room, entry: Spot) {
     const previous = this.room;
@@ -1327,6 +1493,18 @@ class Camp extends Phaser.Scene {
       );
       return;
     }
+    const section = this.sectionAt(p);
+    if (section && section.hp < section.max) {
+      if (this.repairSection(section))
+        this.say("Починено • " + section.hp + "/" + section.max);
+      else
+        this.say(
+          !this.boards
+            ? "Для ремонта нужна доска"
+            : "Освободите повреждённую секцию",
+        );
+      return;
+    }
     const a = this.nearest(p);
     if (a && projects[a.key] && !this.buildings[a.key])
       return this.upgrade(a.key, p);
@@ -1363,11 +1541,7 @@ class Camp extends Phaser.Scene {
           : "Товар на прилавке",
       );
     } else if (a.key === "walls") {
-      if (this.health >= 5 + this.buildings.walls * 4)
-        return this.say("Забор цел • улучшения в мастерской (4)");
-      if (!this.boards) return this.say("Для ремонта нужна доска");
-      this.boards--;
-      this.repair();
+      this.say("Ремонтируйте секции на месте • улучшения в мастерской (4)");
     } else if (a.key === "hut") this.menu("build");
     else this.transition("house", a);
     this.soundFX.tone(270, 540);
@@ -1529,7 +1703,7 @@ class Camp extends Phaser.Scene {
   }
   chop(t: Tree, p?: Player) {
     if (p) this.stalkerNoise(t, 260);
-    t.hp -= p ? 1 + this.levels[0] : 1;
+    t.hp -= p ? 1 + p.equipment.axe : 1;
     this.burst(t, t.kind === 1 ? 0xffbe24 : 0x98df52);
     if (p) {
       this.soundFX.tone(180, 45, 0.18, 0.19, 0, "triangle");
@@ -1542,8 +1716,8 @@ class Camp extends Phaser.Scene {
     t.trunk.solid = false;
     t.pic.setTexture("stump");
     if (p) {
-      this.storage += Math.max(0, p.wood + 3 - this.capacity);
-      p.wood = Math.min(this.capacity, p.wood + 3);
+      this.storage += Math.max(0, p.wood + 3 - carryLimit(p.equipment));
+      p.wood = Math.min(carryLimit(p.equipment), p.wood + 3);
       this.chopped++;
       this.goal = undefined;
       this.soundFX.tone(120, 26, 0.42, 0.18);
@@ -1571,7 +1745,7 @@ class Camp extends Phaser.Scene {
       !this.room && this.ore.find((n) => n.hp > 0 && dist(p, n) < 33);
     if (!e && node) {
       this.stalkerNoise(node, 260);
-      p.cd = 0.39;
+      p.cd = swingTime(p.equipment);
       this.burst(node, 0xd3c2a6);
       this.soundFX.tone(410, 92, 0.2, 0.11, 0, "triangle");
       if (--node.hp === 0) {
@@ -1591,7 +1765,7 @@ class Camp extends Phaser.Scene {
       p.flip = target.x < p.x;
       p.angle = Math.atan2(target.y - p.y, target.x - p.x);
     }
-    p.cd = 0.39;
+    p.cd = swingTime(p.equipment);
     for (const zombie of this.enemies)
       if (
         zombie.guard &&
@@ -1606,7 +1780,7 @@ class Camp extends Phaser.Scene {
         return;
       }
       this.stalkerNoise(p, 180);
-      e.hp -= (p.gear === 1 ? 3 : 1) + this.levels[0];
+      e.hp -= p.gear === 1 ? 3 : 1 + p.equipment.axe;
       this.soundFX.tone(220, 32, 0.21, 0.18, 0, "triangle");
       this.burst(e, 0xff5d39);
       this.freeze = 0.035;
@@ -1628,7 +1802,7 @@ class Camp extends Phaser.Scene {
         }
       }
     } else if (t) {
-      if (p.wood >= this.capacity) {
+      if (p.wood >= carryLimit(p.equipment)) {
         this.goal = undefined;
         return this.say(
           "Мешок полон • отнесите брёвна на стройку или лесопилку",
@@ -1727,7 +1901,8 @@ class Camp extends Phaser.Scene {
       .setAlpha(p.ifr > 0 ? 0.55 : 1);
     if (p.id) p.pic.setTexture("partner" + frame);
     p.shadow.setPosition(p.x, p.y + 3).setDepth(-1200);
-    const swing = p.cd > 0 ? Math.sin((p.cd / 0.39) * Math.PI) : 0;
+    const swing =
+      p.cd > 0 ? Math.sin((p.cd / swingTime(p.equipment)) * Math.PI) : 0;
     p.tool
       .setTexture(tools[p.gear])
       .setPosition(p.x + side * (12 + swing * 5), p.y - 7 + swing * 3)
@@ -1754,11 +1929,15 @@ class Camp extends Phaser.Scene {
   }
   work(w: Worker, dt: number) {
     let pickup: Worker["product"] | undefined;
+    const repairTarget =
+      w.job === 2
+        ? this.fence.sections.find((section) => section.hp < section.max)
+        : undefined;
     w.cd -= dt;
-    unstick(w, this.campObstacles);
+    unstick(w, this.workerObstacles);
     if (
       w.route[0] &&
-      this.campObstacles.some((a) => overlaps(a, w.route[0].x, w.route[0].y))
+      this.workerObstacles.some((a) => overlaps(a, w.route[0].x, w.route[0].y))
     )
       w.route = [];
     let target: Spot = { x: hut.x + w.job * 17, y: hut.y + 9 };
@@ -1773,7 +1952,7 @@ class Camp extends Phaser.Scene {
               t.x > -250 &&
               Math.abs(t.y) < 220 &&
               !wet(x, t.y) &&
-              !this.campObstacles.some((a) => overlaps(a, x, t.y))
+              !this.workerObstacles.some((a) => overlaps(a, x, t.y))
             );
           })
           .sort((a, b) => dist(w, a) - dist(w, b))[0];
@@ -1800,16 +1979,13 @@ class Camp extends Phaser.Scene {
         pickup = "log";
         target = { x: hut.x, y: hut.y + 12 };
       }
-    } else if (
-      this.buildings.walls &&
-      this.health < 5 + this.buildings.walls * 4
-    ) {
+    } else if (repairTarget) {
       target = {
-        x: clamp(this.damagedAt.x, -147, 147),
-        y: clamp(this.damagedAt.y, -77, 99),
+        x: clamp(repairTarget.x, -148, 148),
+        y: clamp(repairTarget.y, -84, 105),
       };
     }
-    unstick(target, this.campObstacles);
+    unstick(target, this.workerObstacles);
     const moving = dist(w, target) > 2;
     if (moving) {
       if (!w.route.length && w.cd > 0) return;
@@ -1819,7 +1995,7 @@ class Camp extends Phaser.Scene {
         !w.route.length
       ) {
         w.destination = target;
-        w.route = campRoute(w, target, this.campObstacles);
+        w.route = campRoute(w, target, this.workerObstacles);
         if (!w.route.length) {
           if (w.job === 0) w.target = undefined;
           w.cd = 0.75;
@@ -1860,19 +2036,11 @@ class Camp extends Phaser.Scene {
         this.storage -= w.load;
       }
     }
-    if (
-      !moving &&
-      w.job === 2 &&
-      this.buildings.walls &&
-      this.health < 5 + this.buildings.walls * 4 &&
-      this.boards
-    ) {
+    if (!moving && w.job === 2 && repairTarget && this.boards) {
       tool = "hammer";
       w.working += dt;
       if (w.working >= 1.25) {
-        this.boards--;
-        this.repair();
-        this.burst(w, 0xffd35e);
+        if (this.repairSection(repairTarget)) this.burst(w, 0xffd35e);
         w.working = 0;
       }
     }
@@ -1898,7 +2066,7 @@ class Camp extends Phaser.Scene {
     }
     if (
       this.buildings.walls === 3 &&
-      this.health > 0 &&
+      this.fence.sections.some((section) => section.hp > 0) &&
       this.elapsed >= this.nextShot
     ) {
       for (const gun of this.turrets) {
@@ -1978,7 +2146,10 @@ class Camp extends Phaser.Scene {
       .sort((a, b) => dist(e, a) - dist(e, b))[0];
     const torch = this.players.find(
       (p) =>
-        p.hp > 0 && p.gear === 2 && dist(e, p) < 64 && clearSight(e, p, walls),
+        p.hp > 0 &&
+        p.gear === 2 &&
+        dist(e, p) < lanternReach(p.equipment) - 19 &&
+        clearSight(e, p, walls),
     );
     const light =
       this.stalkerLight(e) ?? (visible && this.stalkerLight(visible)) ?? torch;
@@ -2198,35 +2369,21 @@ class Camp extends Phaser.Scene {
           );
         } else walk(e, p, speed * dt);
       }
-      if (
-        !boss &&
-        !e.stalker &&
-        this.health > 0 &&
-        this.fence.walls.some(
-          (a) =>
-            Math.abs(a.x - e.x) < a.half + 10 &&
-            e.y > a.y - a.depth - 10 &&
-            e.y < a.y + 10,
-        ) &&
-        e.cd <= 0
-      ) {
-        this.health--;
-        e.hp -= 3;
-        e.cd = 1.4;
-        this.burst(e, 0xffd041);
-        this.damagedAt = this.walls.reduce((nearest, w) =>
-          dist(e, w) < dist(e, nearest) ? w : nearest,
-        );
-        if (!this.health) {
-          this.walls.forEach((w) => w.setAlpha(0.42));
-          this.fence.walls.forEach((a) => (a.solid = false));
-        }
-        if (e.hp <= 0) {
-          this.kill(e);
-          return;
+      const blocked = this.fence.sections.find((section) =>
+        overlaps(section.wall, e.x, e.y),
+      );
+      if (blocked) {
+        e.x = before.x;
+        e.y = before.y;
+        if (!boss && e.cd <= 0) {
+          blocked.hp = Math.max(0, blocked.hp - 2);
+          e.cd = 1.15;
+          this.refreshSection(blocked);
+          this.burst(e, 0xffd041);
         }
       }
       if (
+        !blocked &&
         d < 20 &&
         (!e.guard || indoors(e) === indoors(p)) &&
         e.cd <= 0 &&
@@ -2235,6 +2392,10 @@ class Camp extends Phaser.Scene {
         this.damage(p, 1);
         e.cd = 1;
       }
+    }
+    if (this.fence.walls.some((wall) => overlaps(wall, e.x, e.y))) {
+      e.x = before.x;
+      e.y = before.y;
     }
     e.x = clamp(e.x, this.location.left + 1, this.location.right - 1);
     e.y = clamp(e.y, this.location.top + 1, this.location.bottom - 1);
@@ -2381,8 +2542,13 @@ class Camp extends Phaser.Scene {
       for (const lamp of this.lamps) reveal(lamp, 112, 1);
     for (const p of this.players)
       if (p.hp > 0) {
-        reveal(p, 148, 0.9, p.angle);
-        reveal(p, p.gear === 2 ? 83 : 40, 0.82);
+        reveal(
+          p,
+          p.gear === 2 ? 148 + p.equipment.lantern * 18 : 148,
+          0.9,
+          p.angle,
+        );
+        reveal(p, p.gear === 2 ? lanternReach(p.equipment) : 40, 0.82);
       }
     for (const e of this.enemies)
       if (e.brain && !e.following && locationAt(e.x, e.y) === this.location) {
@@ -2485,13 +2651,42 @@ class Camp extends Phaser.Scene {
       sky.innerHTML = this.htmlIcon(this.night ? "moon" : "sun");
     }
     const station = this.nearest(p);
+    const section = this.sectionAt(p);
     const prop = this.interiorProp(p);
     const floor = floorEntries.find((s) => dist(s, p) < 25 && indoors(p));
     const ore = this.ore.find((n) => n.hp > 0 && dist(n, p) < 33);
     const cache = this.cityLoot.find((c) => dist(c.spot, p) < 24);
     let prompt = "";
     if (this.room) {
-      if (prop) prompt = "E • " + prop.action;
+      if (prop) {
+        const key = ({ chest: "bag", rack: "axe", lamp: "lantern" } as const)[
+          prop.key as "chest" | "rack" | "lamp"
+        ];
+        prompt = "E • " + (key ? this.equipmentOffer(p, key) : prop.action);
+      }
+      const partner = this.players[1];
+      if (partner?.hp) {
+        const other = this.interiorProp(partner);
+        const key =
+          other &&
+          ({ chest: "bag", rack: "axe", lamp: "lantern" } as const)[
+            other.key as "chest" | "rack" | "lamp"
+          ];
+        if (key)
+          prompt +=
+            (prompt ? "  |  " : "") +
+            "L • " +
+            this.equipmentOffer(partner, key);
+      }
+    } else if (section && section.hp < section.max) {
+      prompt =
+        "E • " +
+        (section.gate ? "Починить калитку" : "Починить секцию") +
+        " " +
+        section.hp +
+        "/" +
+        section.max +
+        " • 1 доска";
     } else if (floor)
       prompt =
         "E • " +
@@ -2507,7 +2702,9 @@ class Camp extends Phaser.Scene {
       prompt = "E • Подкинуть дрова • " + Math.ceil(this.fuel) + "%";
     else if (station && projects[station.key] && !this.buildings[station.key]) {
       prompt =
-        "E • Построить " +
+        (this.contributions[station.key]
+          ? "E • Продолжить стройку • "
+          : "E • Построить ") +
         projects[station.key].action +
         ": " +
         this.costLabel(station.key);
@@ -2523,7 +2720,11 @@ class Camp extends Phaser.Scene {
         this.counter.log;
     else if (station?.key === "house") prompt = "E • Войти в главный дом";
     else if (station?.key === "hut") prompt = "E • Нанять работников";
-    else if (station?.key === "walls") prompt = "E • Починить забор";
+    else if (section?.gate && section.hp > 0)
+      prompt = section.open
+        ? "Калитка открыта"
+        : "Калитка открывается при подходе";
+    else if (station?.key === "walls") prompt = "4 • Улучшить ограду";
     else if (this.activeTrees.some((t) => t.hp > 0 && dist(t, p) < 34))
       prompt = "Space • Рубить дерево";
     txt("tip", prompt);
@@ -2577,6 +2778,7 @@ class Camp extends Phaser.Scene {
           t.pic.setTexture("tree" + t.kind);
         }
     }
+    this.updateGates();
     const oldRoom = this.location;
     for (const p of this.players) {
       if (p.hp > 0) this.move(p, dt);

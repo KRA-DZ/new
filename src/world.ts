@@ -541,26 +541,70 @@ export function unstick(
   }
 }
 // Four openings line up with the paths out of camp.
+export type FenceSection = Spot & {
+  wall: Collider;
+  panels: Spot[];
+  side: boolean;
+  gate: boolean;
+  open: boolean;
+  hp: number;
+  max: number;
+};
 export function fenceLayout() {
-  const panels: { x: number; y: number; side: boolean }[] = [],
-    posts: Spot[] = [],
-    walls: Collider[] = [];
-  for (const dir of [-1, 1]) {
-    const y = dir === 1 ? 122 : -101;
-    for (const sign of [-1, 1]) {
-      const x = sign * 164;
-      for (let i = 0; i < 9; i++)
-        panels.push({ x: sign * (28 + i * 16), y, side: false });
-      walls.push(collider(sign * 93, y, 74, 9, false));
-      posts.push({ x: sign * 20, y });
-      const start = dir === 1 ? 42 : -101;
-      for (let j = start; j <= start + 88; j += 16)
-        panels.push({ x, y: j, side: true });
-      walls.push(collider(x, start + 86, 6, 104, false));
-      posts.push({ x, y: dir === 1 ? 42 : -14 });
+  const sections: FenceSection[] = [];
+  const posts: Spot[] = [];
+  const add = (
+    x: number,
+    y: number,
+    side: boolean,
+    gate: boolean,
+    from: number,
+    to: number,
+  ) => {
+    const wall = side
+      ? collider(x, to + 0.4, 5, to - from + 0.8, false)
+      : collider((from + to) / 2, y, (to - from) / 2 + 0.4, 8, false);
+    const panels: Spot[] = [];
+    const count = gate ? 1 : Math.ceil((to - from) / 16);
+    for (let i = 0; i < count; i++) {
+      const point = from + ((to - from) * (i + 0.5)) / count;
+      panels.push(side ? { x, y: point + 5 } : { x: point, y });
     }
+    sections.push({
+      x,
+      y,
+      wall,
+      panels,
+      side,
+      gate,
+      open: false,
+      hp: 0,
+      max: 0,
+    });
+    if (gate)
+      posts.push(
+        ...(side
+          ? [
+              { x, y: from },
+              { x, y: to },
+            ]
+          : [
+              { x: from, y },
+              { x: to, y },
+            ]),
+      );
+  };
+  for (const y of [-101, 122]) {
+    add(-93, y, false, false, -169, -18);
+    add(0, y, false, true, -18, 18);
+    add(93, y, false, false, 18, 169);
   }
-  return { panels, posts, walls };
+  for (const x of [-164, 164]) {
+    add(x, -48, true, false, -107, -5);
+    add(x, 14, true, true, -5, 33);
+    add(x, 78, true, false, 33, 121);
+  }
+  return { sections, posts, walls: sections.map((s) => s.wall) };
 }
 export function cliffWalls() {
   const walls: Collider[] = [];
@@ -923,7 +967,8 @@ export const rooms: Record<Room, Interior> = {
     props: [
       { x: 3004, y: -13, key: "bed", action: "Отдохнуть до рассвета" },
       { x: 3058, y: -32, key: "chest", action: "Расширить заплечный мешок" },
-      { x: 3114, y: -27, key: "rack", action: "Усилить топор и меч" },
+      { x: 3114, y: -27, key: "rack", action: "Улучшить топор" },
+      { x: 3005, y: 33, key: "lamp", action: "Улучшить фонарь" },
       {
         x: 3116,
         y: 24,
