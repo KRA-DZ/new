@@ -27,6 +27,15 @@
         </div>
       </div>
       <div id="stock" class="panel"></div>
+      <button
+        class="panel"
+        id="mini"
+        title="Открыть карту [5] · С — север, красный — враги, золотой — выход, голубой — метка"
+        aria-label="Мини-карта. Открыть карту мира"
+      >
+        <canvas id="radar" width="200" height="162"></canvas>
+        <span id="compass">С</span><span id="place"></span>
+      </button>
       <div id="waypoint"></div>
       <div id="partner"></div>
       <div id="area"></div>
@@ -35,6 +44,7 @@
       <div class="panel" id="quest">
         <div class="row"><i></i><strong id="goal"></strong></div>
         <div id="task"></div>
+        <div id="order"></div>
       </div>
       <div id="bar"></div>
       <div id="buttons">

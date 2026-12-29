@@ -1,6 +1,10 @@
+import { blocks, partitions, ferry } from "./district";
+import { treeKinds } from "./expedition";
+export { blocks } from "./district";
 import Phaser from "phaser";
 import {
   brushes,
+  ink,
   canvas,
   random,
   cityHouse,
@@ -99,13 +103,18 @@ export const edgeSigns = locations.flatMap((room) => [
     ? [{ x: room.x + 30, y: room.bottom - 14, key: "south" }]
     : []),
 ]);
-const ridgeClusters = locations
+export const ridgeClusters = locations
   .filter((l) => l.biome === "ridge")
   .flatMap((l) => [
-    { x: l.x - 173, y: l.y - 107, w: 92, h: 61 },
-    { x: l.x - 132, y: l.y - 50, w: 74, h: 38 },
-    { x: l.x + 166, y: l.y + 97, w: 113, h: 60 },
-    { x: l.x + 208, y: l.y + 103, w: 77, h: 42 },
+    {
+      x: l.x - 173,
+      y: l.y - 107 + 9 * (l.id % 3),
+      w: 82 + (l.id % 4) * 9,
+      h: 61,
+    },
+    { x: l.x - 132 - (l.id % 3) * 49, y: l.y - 50, w: 66, h: 35 },
+    { x: l.x + 166, y: l.y + 97, w: 90 + 9 * (l.id % 3), h: 60 },
+    { x: l.x + 208, y: l.y + (l.id % 2 ? 141 : 60), w: 77, h: 42 },
   ]);
 export const mines = ridgeClusters
   .filter((_, i) => i % 2 === 0)
@@ -165,18 +174,10 @@ export const isCity = (x: number, y: number) =>
   x < halfW &&
   y >= 260 &&
   y < halfH;
-export const blocks = [
-  { x: 485, y: 563, title: "Дом № 7", inset: 12 },
-  { x: 805, y: 584, title: "Дом № 9", inset: 8 },
-  { x: 1120, y: 550, title: "Мэрия", inset: 0 },
-  { x: 485, y: 1040, title: "Маркет", inset: 0 },
-  { x: 805, y: 1066, title: "Аптека", inset: 16 },
-  { x: 1120, y: 1045, title: "Гараж", inset: 4 },
-  { x: 1450, y: 1015, title: "Заправка", inset: 12 },
-];
 export const indoors = (p: Spot) =>
   blocks.find(
-    (b) => Math.abs(b.x - p.x) < 108 - b.inset && p.y < b.y && p.y > b.y - 144,
+    (b) =>
+      Math.abs(b.x - p.x) < b.width / 2 - 4 && p.y < b.y && p.y > b.y - b.depth,
   );
 export const region = (x: number, y: number) => locationAt(x, y).name;
 const path = (x: number, y: number, room = locationAt(x, y)) =>
@@ -365,6 +366,19 @@ function paintGround(scene: Phaser.Scene, room: Location) {
       box(x + 65 + 34 * i, y + 55, 2, 54, "#b39a7a");
       box(x + 65 + 34 * i, y + 54, 34, 2, "#b39a7a");
     }
+  }
+  if (room.id === 24) {
+    // Canal basin behind the old industrial loading dock.
+    for (const [w, color] of [
+      [100, "#524553"],
+      [96, "#b89774"],
+      [89, "#3d6268"],
+      [81, "#317e87"],
+    ] as const) {
+      box(1054, 1135, w, 32, color);
+    }
+    for (let i = 0; i < 34; i++)
+      box(1057 + r() * 70, 1137 + r() * 28, 4, 1, "#63a9a7");
   }
   const banks = [
     "#af974e",
@@ -713,9 +727,11 @@ export function populate(s: Phaser.Scene) {
       collider(x, y, pic.width / 2 + 1, Math.min(16, pic.height * 0.6)),
     );
   }
-  for (const [i, { x, y, title, inset }] of blocks.entries()) {
-    put(x + 52, y - 100, "stairs");
-    cityHouse(s, i, title, inset);
+  for (const [i, block] of blocks.entries()) {
+    const { x, y, width, depth, style, furnishings: items } = block;
+    const half = width / 2;
+    put(x + 52, y - 100, "stairs").setDepth(-1450);
+    cityHouse(s, i, block);
     s.add
       .image(x, y, "floor" + i)
       .setOrigin(0.5, 1)
@@ -727,40 +743,49 @@ export function populate(s: Phaser.Scene) {
         .setDepth(y - 0.1),
     );
     obstacles.push(
-      collider(x, y - 121, 112 - inset, 23),
-      collider(x - 32, y - 90, 6, 54),
-      collider(x - 32, y - 5, 6, 51),
+      collider(x, y - depth + 18, half, 18),
+      ...partitions(block).map((w) =>
+        collider(x + w.x, y + w.y, w.half, w.depth),
+      ),
     );
     for (const d of [-1, 1]) {
       obstacles.push(
-        collider(x + d * (108 - inset), y, 6, 144),
-        collider(x + d * (63 - inset / 2), y, 51 - inset / 2, 9),
+        collider(x + d * (half - 4), y, 6, depth),
+        collider(x + (d * (half + 12)) / 2, y, (half - 12) / 2, 9),
       );
-      put(x + d * 140, y + 20, "streetlamp");
-      put(x + d * 133, y - 165, "tires");
-      for (let j = 0; j < 3; j++) prop(x + d * (38 + 32 * j), y - 177, "wire");
-      for (let j = 0; j < 4; j++) put(x + d * (50 + 16 * j), y - 155, "rubble");
-      put(x + d * 141, y + 114, d === 1 ? "hydrant" : "stopSign");
-      put(x + d * 43, y + 13, "bricks");
-      put(x + d * 80, y + 8, "barrelRust");
+      put(x + d * (half + 11), y + 18, "streetlamp");
+      for (let j = 0; j < (i % 3) + 1; j++)
+        put(x + d * (40 + 18 * j), y - depth - 7, "rubble");
+      if (style === "garage" || style === "fuel") {
+        for (let j = 0; j < 3; j++)
+          prop(x + d * (44 + 28 * j), y - depth - 28, "wire");
+        prop(x + d * 48, y + 44, "barrelRust");
+        put(x + d * 54, y + 54, "traffic");
+      } else if (style === "villa" || style === "flats") {
+        put(x + d * 42, y + 17, "berries");
+        put(x + d * 69, y + 18, "shrub0");
+      } else if (style === "civic") {
+        put(x + d * 61, y + 19, "statue");
+        put(x + d * 97, y + 21, "pillar");
+      } else {
+        put(x + d * 41, y + 14, i % 2 ? "cart" : "bench");
+        put(x + d * 87, y + 29, "bricks");
+      }
     }
-    const items = [
-      ["fridge", "cart", "vending"],
-      ["barrelRust", "tires", "generator"],
-      ["bed", "bench", "fridge"],
-      ["shelf", "shelf", "fridge"],
-      ["vending", "bench", "generator"],
-      ["fridge", "bed", "bench"],
-    ][i % 6];
-    prop(x - 86 + inset, y - 96, items[0]);
-    prop(x + 48, y - 68, items[1]);
-    prop(x + 86 - inset, y - 101, items[2]);
-    prop(x + 12, y - 102, "shelf");
-    prop(x - 77 + inset, y - 20, "bench");
-    for (let j = 0; j < 4; j++) prop(x - 122 + j * 16, y + 70, "reinforced");
-    prop(x - 78, y + 58, "barrelRust");
-    prop(x - 134, y + 88, "cart");
-    prop(x + 180, y + 20, i % 2 ? "rustcar" : "wreck");
+    prop(x - half + 18, y - depth + 44, items[0]);
+    prop(x + 47, y - 55, items[1]);
+    prop(x + half - 14, y - depth + 40, items[2]);
+    prop(x - 65, y - 16, items[3]);
+    if (depth > 150)
+      prop(x + 6, y - depth + 38, style === "garage" ? "tires" : "shelf");
+    if (style === "market")
+      for (const q of [-130, -97]) prop(x - 64, y + q, "shelf");
+    if (style === "tower" || style === "flats") prop(x - 67, y - 110, "bed");
+    for (let j = 0; j < 2 + (i % 4); j++)
+      prop(x - 121 + j * 16, y + 70, "reinforced");
+    if (style === "garage") put(x - 38, y + 34, "wreck");
+    if (i % 2 === 0) prop(x - 80, y + 53, "barrelRust");
+    if (i === 2 || i === 5) prop(x + 155, y + 32, "rustcar");
     for (let j = 0; j < 5; j++)
       put(
         x + Math.floor(r() * 250) - 125,
@@ -774,8 +799,7 @@ export function populate(s: Phaser.Scene) {
     [1060, 622, "hydrant"],
     [1460, 644, "wreck"],
     [1355, 589, "stopSign"],
-    [1390, 929, "generator"],
-    [1383, 929, "barrelRust"],
+    [1390, 1069, "generator"],
     [1472, 1054, "traffic"],
     [842, 1100, "cart"],
     [548, 1088, "bench"],
@@ -811,13 +835,43 @@ export function populate(s: Phaser.Scene) {
     put(x - 11, y, "lamp", 0.45);
     put(x + 40, y + 6, "berries", 0.5);
   }
+  for (const [i, site] of ferry.entries()) {
+    put(site.x, site.y + 9, "plot").setDepth(-1400);
+    put(site.x - 25, site.y - 4, "lamp", 0.5);
+    put(site.x - 25, site.y - 14, "sign", 0.6);
+    if (i === 0)
+      for (let j = 0; j < 4; j++)
+        put(site.x + 12 + j * 9, site.y + 23, "berries", 0.5);
+  }
+  // Waymarks of the old timber route, watch posts and ruined shrines.
+  for (const cell of locations) {
+    if (cell.biome === "camp" || cell.biome === "city") continue;
+    const x = cell.x + (cell.id % 2 ? 78 : -92),
+      y = cell.roadY - 27;
+    const decor = {
+      river: ["bench", "barrelRust", "berries", "lamp"],
+      ridge: ["cart", "rubble", "stoneOre", "tires"],
+      amber: ["wall", "bench", "mushroom", "lamp"],
+      pine: ["lumber", "berries", "wall", "sign"],
+      ruins: ["statue", "rune", "pillar", "rubble"],
+    }[cell.biome];
+    for (const [j, key] of decor.entries()) {
+      const a = x + j * 19,
+        b = y + Math.round(9 * Math.sin(cell.id + j * 3));
+      if (
+        !water(a, b, 6) &&
+        !plateaus.some((p) => dist(p, { x: a, y: b }) < 120)
+      )
+        put(a, b, key, 0.7);
+    }
+  }
   const addTree = (x: number, y: number, kind: number) => {
     let pic = put(x, y, "tree" + kind, 1.12);
     trees.push({
       x,
       y,
       pic,
-      hp: 3,
+      hp: treeKinds[kind].hits,
       kind,
       respawn: 0,
       trunk: collider(x, y + 5, 7, 10),
@@ -847,6 +901,7 @@ export function populate(s: Phaser.Scene) {
     if (
       isCity(x, y) ||
       atEdge(x, y, locationAt(x, y)) ||
+      dist(ferry[0], { x, y }) < 60 ||
       ridgeClusters.some(
         (r) => Math.abs(x - r.x) < r.w + 20 && Math.abs(y - r.y) < r.h + 40,
       ) ||
@@ -888,6 +943,7 @@ export function populate(s: Phaser.Scene) {
     if (
       isCity(x, y) ||
       atEdge(x, y, locationAt(x, y)) ||
+      dist(ferry[0], { x, y }) < 60 ||
       ridgeClusters.some(
         (r) => Math.abs(x - r.x) < r.w + 20 && Math.abs(y - r.y) < r.h + 40,
       ) ||
@@ -921,8 +977,8 @@ export const caches = blocks.flatMap(({ x, y }, i) => [
     y: y - 68,
     texture: "loot",
     name: "ящик",
-    scrap: 2,
-    tools: 2,
+    scrap: i === 5 ? 7 : i === 4 ? 0 : 2,
+    tools: i === 1 ? 4 : i === 4 ? 3 : 2,
     parts: 0,
   },
   {
@@ -932,25 +988,33 @@ export const caches = blocks.flatMap(({ x, y }, i) => [
     name: "шкафчик",
     scrap: 1,
     tools: 1,
-    parts: 2,
+    parts: i === 2 || i === 7 ? 4 : i === 4 ? 0 : 2,
   },
   {
     x: x + 82,
     y: y + 92,
     texture: i % 2 ? "wreck" : "rustcar",
     name: "багажник",
-    scrap: 4,
+    scrap: i === 6 ? 7 : 4,
     tools: 0,
     parts: 1,
   },
 ]);
-type InteriorProp = Spot & { key: string; action: string; target?: Room };
+type InteriorProp = Spot & {
+  key: string;
+  action: string;
+  target?: Room;
+  decor?: boolean;
+};
 type Interior = {
   x: number;
   name: string;
   props: InteriorProp[];
   walls?: Collider[];
   enemy?: Spot;
+  half?: number;
+  accent?: string;
+  block?: number;
 };
 export type Room = string;
 export const floorEntries = blocks.map((b, i) => ({
@@ -995,81 +1059,209 @@ export const rooms: Record<Room, Interior> = {
     ],
   },
 };
-for (const [id, title, x, returnTo, hostile] of [
-  ["attic", "Главный дом · 2-й этаж", 3600, "house", false],
-  ["vault", "Усыпальница · подвал", 5000, "crypt", true],
-  ...floorEntries.map(
-    (b, i) =>
-      [
-        b.target,
-        b.title + (b.basement ? " · подвал" : " · 2-й этаж"),
-        5560 + i * 500,
-        undefined,
-        true,
-      ] as const,
-  ),
-] as const) {
-  const mirrored = Math.floor(x / 500) % 2 === 0 ? 1 : -1;
-  const partition = x + 18 * mirrored;
-  rooms[id] = {
-    x,
-    name: title,
-    props: [
-      {
-        x: x - 49 * mirrored,
+function floor(id: Room, x: number, name: string, index?: number, level = 2) {
+  const block = index === undefined ? undefined : blocks[index];
+  const basement = id === "vault" || block?.style === "fuel";
+  const variant = ((index ?? 0) + level) % 4;
+  const half = block ? Math.round(block.width / 2) + 12 : 90;
+  const d = variant % 2 === 0 ? 1 : -1;
+  const partition = x + (variant === 2 ? 12 : 22) * d;
+  const gap = [-11, 4, 9, -18][variant];
+  const far = x + (half - 37) * d;
+  const props: InteriorProp[] = [
+    {
+      x: x - 49 * d,
+      y: 42,
+      key: "stairs",
+      action: basement ? "Подняться" : "Спуститься",
+    },
+    {
+      x: partition,
+      y: gap + 7,
+      key: "reinforced",
+      action: "Разобрать баррикаду",
+    },
+    {
+      x: far,
+      y: -24,
+      key: id === "attic" ? "shelf" : "locker",
+      action: "Обыскать тайник",
+    },
+  ];
+  const walls = [
+    collider(partition, gap - 11, 5, gap + 46),
+    collider(partition, 59, 5, 48 - gap),
+    collider(partition, gap + 11, 5, 22),
+  ];
+  if (block) {
+    if (level < block.floors)
+      props.push({
+        x: far,
         y: 42,
         key: "stairs",
-        action:
-          returnTo === "crypt" || id === "city-6" ? "Подняться" : "Спуститься",
-        target: returnTo,
-      },
-      { x: partition, y: 9, key: "reinforced", action: "Разобрать баррикаду" },
-      {
-        x: x + 52 * mirrored,
-        y: -26,
-        key: id === "attic" ? "shelf" : "locker",
-        action: "Обыскать тайник",
-      },
-    ],
-    walls: [
-      collider(partition, -5, 5, 50),
-      collider(partition, 59, 5, 46),
-      collider(partition, 13, 5, 18),
-    ],
-    enemy: hostile ? { x: x + 52 * mirrored, y: -5 } : undefined,
+        action: "Подняться на " + (level + 1) + "-й этаж",
+        target: "city-" + index + "-" + (level + 1),
+      });
+    const divider = x - (half - 27) * d;
+    walls.push(collider(divider, 9, 27, 6));
+    if (variant > 1) walls.push(collider(x + (half - 16) * d, 12, 16, 6));
+    for (const [n, [u, v]] of [
+      [x - d * (half - 25), -17],
+      [x - d * 24, -28],
+      [x - d * (half - 20), 48],
+    ].entries()) {
+      if (n === 2 && half < 117) continue;
+      props.push({
+        x: u,
+        y: v,
+        key: block.furnishings[(n + level) % 4],
+        action: "",
+        decor: true,
+      });
+      walls.push(collider(u, v, 11, 10));
+    }
+  }
+  rooms[id] = {
+    x,
+    name,
+    props,
+    walls,
+    half,
+    block: index,
+    accent: block?.accent,
+    enemy: id === "attic" ? undefined : { x: far, y: 1 },
   };
+}
+floor("attic", 3600, "Главный дом · 2-й этаж");
+floor("vault", 5000, "Усыпальница · подвал");
+let nextFloor = 5560;
+for (const [i, entry] of floorEntries.entries()) {
+  for (let level = 2; level <= Math.max(2, blocks[i].floors); level++) {
+    floor(
+      entry.target + (level === 2 ? "" : "-" + level),
+      nextFloor,
+      entry.title + (entry.basement ? " · подвал" : " · " + level + "-й этаж"),
+      i,
+      level,
+    );
+    nextFloor += 600;
+  }
 }
 export function interiors(scene: Phaser.Scene) {
   const gates = new Map<Room, Phaser.GameObjects.Image>();
   for (const [key, room] of Object.entries(rooms)) {
-    const c = canvas(180, 130),
+    const half = room.half ?? 90;
+    const c = canvas(half * 2, 130),
       { box, line } = brushes(c);
+    const district = room.block === undefined ? undefined : blocks[room.block];
+    const style = district?.style;
+    const residential =
+      style === "villa" || style === "flats" || style === "tower";
+    const industrial = style === "fuel" || style === "garage";
     const wooden = key === "house" || key === "attic",
-      r = random(71);
-    box(0, 0, 180, 130, "#211c27");
-    box(3, 3, 174, 124, wooden ? "#624033" : "#494851");
+      r = random(room.x);
+    box(0, 0, half * 2, 130, "#211c27");
+    box(3, 3, half * 2 - 6, 124, wooden ? "#624033" : "#494851");
     for (let y = 26; y < 123; y += 8)
-      for (let x = 6; x < 174; x += 28) {
+      for (let x = 6; x < half * 2 - 6; x += wooden || residential ? 28 : 12) {
+        const w = Math.min(wooden || residential ? 27 : 11, half * 2 - x - 6);
         box(
           x,
           y,
-          27,
+          w,
           7,
-          wooden
+          residential
             ? r() < 0.5
-              ? "#986740"
-              : "#a47549"
-            : r() < 0.5
-              ? "#63616b"
-              : "#716c72",
+              ? "#8b6555"
+              : "#875947"
+            : style === "clinic"
+              ? ((x / 12 + y / 8) | 0) % 2
+                ? "#9aaba0"
+                : "#7d9392"
+              : wooden
+                ? r() < 0.5
+                  ? "#986740"
+                  : "#a47549"
+                : r() < 0.5
+                  ? "#63616b"
+                  : "#716c72",
         );
-        line(x, y, x + 26, y, wooden ? "#c38b53" : "#8a8589");
+        line(x, y, x + w - 1, y, wooden || residential ? "#c38b53" : "#8a8589");
       }
-    for (let x = 8; x < 177; x += 12)
+    for (let x = 8; x < half * 2 - 3; x += 12)
       box(x, 5, 10, 17, wooden ? "#9f633c" : "#717279");
-    box(6, 23, 168, 4, wooden ? "#db9e60" : "#afa5a0");
-    box(70, 49, 40, 59, wooden ? "#773e45" : "#555356");
-    box(74, 54, 32, 49, wooden ? "#a25948" : "#726269");
+    box(
+      6,
+      23,
+      half * 2 - 12,
+      4,
+      wooden ? "#db9e60" : (room.accent ?? "#afa5a0"),
+    );
+    if (district) {
+      for (let x = 28; x < half * 2 - 30; x += 38) {
+        box(x - 1, 4, 26, 18, ink);
+        box(x + 1, 5, 22, 14, "#2f3445");
+        box(x + 1, 6, 22, 6, "#638194");
+        box(x + 6, 10, 3, 7, "#4f6070");
+        box(x + 10, 5, 2, 15, "#39354a");
+        box(x, 20, 24, 2, "#cfac84");
+        if (industrial || r() < 0.45) line(x, 18, x + 21, 6, "#926549", 3);
+      }
+      if (industrial) {
+        for (const x of [half - 35, half + 30])
+          for (let n = 0; n < 11; n++)
+            line(
+              x,
+              33 + n * 8,
+              x + 4,
+              29 + n * 8,
+              n % 2 ? "#db9d42" : "#373444",
+              3,
+            );
+        for (let j = 0; j < 20; j++)
+          box(
+            30 + r() * (half * 2 - 62),
+            50 + r() * 66,
+            2 + r() * 6,
+            2,
+            "#322d3b88",
+          );
+      } else {
+        const m = residential
+          ? half + Math.sign(room.props[0].x - room.x) * 40
+          : half;
+        box(m - 23, 49, 46, 54, ink);
+        box(m - 22, 50, 44, 52, district.accent);
+        box(m - 19, 53, 38, 46, "#5a3941");
+        for (const y of [51, 100])
+          for (let i = -17; i < 18; i += 5) box(m + i, y, 3, 1, "#e8be79");
+        if (style === "clinic") {
+          box(m - 4, 61, 8, 31, "#dbf7e5");
+          box(m - 15, 72, 30, 8, "#dbf7e5");
+        } else
+          for (let i = 0; i < 4; i++) {
+            const dx = [0, 12, 0, -12, 0],
+              dy = [-14, 0, 14, 0, -14];
+            line(
+              m + dx[i],
+              76 + dy[i],
+              m + dx[i + 1],
+              76 + dy[i + 1],
+              "#d49467",
+              2,
+            );
+          }
+      }
+      for (let j = 0; j < 6; j++) {
+        const x = 8 + r() * (half * 2 - 22),
+          y = 32 + r() * 81;
+        line(x, y, x + 6, y + 3, "#433c4b");
+        line(x + 6, y + 3, x + 4, y + 7, "#433c4b");
+      }
+    } else {
+      box(half - 20, 49, 40, 59, wooden ? "#773e45" : "#555356");
+      box(half - 16, 54, 32, 49, wooden ? "#a25948" : "#726269");
+    }
     if (wooden) {
       for (const x of [18, 142]) {
         box(x, 7, 19, 15, "#39273a");
@@ -1095,9 +1287,15 @@ export function interiors(scene: Phaser.Scene) {
       }
     }
     if (room.walls) {
-      for (const wall of room.walls.slice(0, 2)) {
-        const x = wall.x - room.x + 90,
+      for (const [i, wall] of room.walls.entries()) {
+        if (i === 2 || wall.half === 11) continue;
+        const x = wall.x - room.x + half,
           y = wall.y + 65 - wall.depth;
+        if (wall.half > 5) {
+          box(x - wall.half, y, wall.half * 2, wall.depth, ink);
+          box(x - wall.half, y + 1, wall.half * 2, 2, room.accent ?? "#947378");
+          continue;
+        }
         box(x - 5, y, 10, wall.depth, "#332936");
         box(x - 3, y, 6, wall.depth, wooden ? "#ac7756" : "#826969");
         for (let i = 0; i < wall.depth; i += 7)
@@ -1107,8 +1305,19 @@ export function interiors(scene: Phaser.Scene) {
         .get("shelf")
         .getSourceImage() as HTMLCanvasElement;
       const locker = room.props[2];
-      c.drawImage(shelf, locker.x - room.x + 90 - 16, 22);
-      box(14, 101, 31, 9, "#533b44");
+      if (!district) c.drawImage(shelf, locker.x - room.x + half - 16, 22);
+      else {
+        const side = Math.sign(locker.x - room.x);
+        c.drawImage(shelf, locker.x - room.x + half - 16 - side * 29, 23);
+        const boxX = locker.x - room.x + half;
+        box(boxX - 8, 43, 16, 2, "#ffcf6d");
+        if (district.style === "garage")
+          c.drawImage(
+            scene.textures.get("module").getSourceImage() as HTMLCanvasElement,
+            boxX - 34,
+            26,
+          );
+      }
     }
     scene.textures.addCanvas("room-" + key, c.canvas);
     scene.add.image(room.x, 0, "room-" + key).setDepth(-3000);
@@ -1116,10 +1325,10 @@ export function interiors(scene: Phaser.Scene) {
       const image = scene.add
         .image(prop.x, prop.y, prop.key)
         .setOrigin(0.5, 1)
-        .setDepth(prop.y);
+        .setDepth(prop.key === "stairs" || prop.key === "mat" ? -1450 : prop.y);
       if (prop.key === "reinforced") gates.set(key, image);
     }
-    for (const x of [room.x - 76, room.x + 76]) {
+    for (const x of [room.x - half + 14, room.x + half - 14]) {
       scene.add.image(x, -40, "lamp").setOrigin(0.5, 1).setDepth(-40);
       scene.add.image(x, -61, "glow").setScale(0.53).setDepth(-30);
     }

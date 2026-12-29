@@ -1,3 +1,4 @@
+import { partitions, type Block } from "./district";
 import Phaser from "phaser";
 export function random(seed: number) {
   return () =>
@@ -141,6 +142,46 @@ export function paint(s: Phaser.Scene) {
     cut("shrub" + i, "bush", 48 * i, 64, 48, 32);
   }
   cut("mushroom", "fungi", 0, 0, 16, 16);
+  art("module", 22, 19, ({ box, line }) => {
+    box(0, 2, 22, 17, ink);
+    box(4, 0, 14, 2, ink);
+    box(2, 4, 18, 13, "#526076");
+    for (const x of [3, 16]) {
+      box(x, 2, 3, 14, "#d98233");
+      box(x, 3, 2, 9, "#ffe08b");
+    }
+    box(7, 5, 8, 9, "#282a3a");
+    line(12, 5, 8, 10, "#89ffff", 2);
+    line(13, 9, 10, 13, "#89ffff", 2);
+  });
+  art("landing", 76, 44, ({ box, line, oval }) => {
+    oval(36, 31, 34, 10, "#22433c80");
+    for (let i = 0; i < 7; i++) {
+      box(2 + i * 7, 12, 7, 28, ink);
+      box(2 + i * 7, 13, 6, 25, "#a56539");
+      box(2 + i * 7, 14, 2, 22, "#d09a57");
+    }
+    for (const x of [4, 43])
+      for (const y of [10, 34]) {
+        box(x, y, 5, 9, "#553132");
+        oval(x + 2, y, 3, 2, "#f1bc72");
+      }
+    for (const [w, color] of [
+      [11, ink],
+      [9, "#b96238"],
+      [6, "#633232"],
+    ] as const)
+      oval(62, 23, w, w + 9, color);
+    for (const y of [15, 25]) box(55, y, 16, 3, "#df9851");
+    line(53, 8, 72, 37, "#f4cc83", 2);
+  });
+  art("snare", 32, 14, ({ box, line }) => {
+    box(1, 8, 30, 4, "#5a3727");
+    for (let i = 0; i < 5; i++) {
+      line(4 + i * 6, 10, 1 + i * 6, 1, "#4f2e32", 3);
+      line(4 + i * 6, 8, 2 + i * 6, 1, "#fed083", 2);
+    }
+  });
   art("berries", 22, 14, ({ box, oval }) => {
     for (const x of [6, 11, 16]) {
       oval(x, 8, 5, 5, "#294236");
@@ -1078,78 +1119,74 @@ export function plotSign(scene: Phaser.Scene, name: string) {
   return key;
 }
 
-// Front door is the origin of each 224 × 144 street building.
-export function cityHouse(
-  s: Phaser.Scene,
-  index: number,
-  title: string,
-  inset = 0,
-) {
+// The same floor plan drives both wall art and walkable doorways.
+export function cityHouse(s: Phaser.Scene, index: number, block: Block) {
+  const { width: w, depth: h, style, title, accent, floors } = block;
   const img = (k: string) =>
     s.textures.get(k).getSourceImage() as HTMLImageElement;
   const r = random(700 + index),
-    floor = canvas(224, 144),
-    roof = canvas(224, 160);
-  const { box, line } = brushes(floor);
-  box(0, 0, 224, 144, ink);
-  for (let y = 16; y < 140; y += 8)
-    for (let x = 4; x < 220; x += 12) {
-      box(x, y, 12, 8, "#514653");
+    mid = w / 2;
+  const home = style === "villa" || style === "flats" || style === "tower",
+    industry = style === "garage" || style === "fuel";
+  const floor = canvas(w, h),
+    { box, line } = brushes(floor);
+  const tiles = home
+    ? ["#94634f", "#aa7b5b"]
+    : style === "clinic"
+      ? ["#9fae9c", "#789291"]
+      : industry
+        ? ["#595660", "#63616a"]
+        : ["#877680", "#787380"];
+  box(0, 0, w, h, ink);
+  for (let y = 16; y < h - 5; y += 8)
+    for (let x = 4; x < w - 5; x += home ? 20 : 10)
       box(
         x,
         y,
-        11,
+        home ? 19 : 9,
         7,
-        x < 83
-          ? r() < 0.4
-            ? "#857273"
-            : "#907f78"
-          : r() < 0.25
-            ? "#605c65"
-            : "#696772",
+        tiles[home ? Number(r() > 0.55) : ((x / 10 + y / 8) | 0) % 2],
       );
-    }
-  for (let x = 0; x < 224; x += 16)
+  for (let x = 0; x < w; x += 16)
     floor.drawImage(img("brickSheet"), 48, 32, 16, 16, x, 1, 16, 16);
-  for (const x of [0, 218]) {
-    box(x, 0, 6, 144, "#392c3b");
-    line(x + 2, 1, x + 2, 143, "#976659", 2);
+  for (const x of [0, w - 6]) {
+    box(x, 0, 6, h, ink);
+    line(x + 2, 1, x + 2, h - 1, "#976659", 2);
   }
-  for (const [x, w] of [
-    [0, 98],
-    [126, 98],
-  ]) {
-    box(x, 135, w, 9, ink);
-    box(x + 1, 136, w - 2, 3, "#a36e61");
+  for (const x of [0, mid + 13]) {
+    box(x, h - 9, mid - 13, 9, ink);
+    box(x + 1, h - 8, mid - 15, 3, "#ac7761");
   }
-  for (const [y, h] of [
-    [0, 54],
-    [88, 48],
-  ]) {
-    box(76, y, 8, h, ink);
-    box(77, y, 5, h - 2, "#a76151");
-    box(78, y, 2, h - 2, "#d39372");
+  for (const wall of partitions(block)) {
+    const x = mid + wall.x - wall.half,
+      y = h + wall.y - wall.depth;
+    box(x, y, wall.half * 2, wall.depth, ink);
+    box(x + 1, y + 1, wall.half * 2 - 2, wall.depth - 2, accent);
+    box(x + 1, y + 1, wall.half * 2 - 2, 1, "#eeb78a");
   }
+  if (home) {
+    box(mid - 17, h - 84, 45, 43, "#683340");
+    box(mid - 15, h - 82, 41, 39, "#cc8857");
+    box(mid - 13, h - 80, 37, 35, "#8d4344");
+  } else if (industry)
+    for (const x of [mid - 16, mid + 23])
+      for (let j = 25; j < 97; j += 10) box(x, h - j, 3, 6, "#efb558");
   for (let i = 0; i < 6; i++)
     floor.drawImage(
       img(i % 2 ? "debris" : "trash"),
-      Math.floor(r() * 204),
-      Math.floor(20 + r() * 105),
+      Math.floor(r() * (w - 20)),
+      Math.floor(20 + r() * (h - 40)),
     );
-  box(99, 128, 26, 12, "#4b3438");
-  box(101, 130, 22, 4, "#9d6248");
-  const accent = [
-    "#45827e",
-    "#ad6943",
-    "#737793",
-    "#8f4646",
-    "#52745e",
-    "#9a783b",
-  ][index % 6];
-  const b = brushes(roof);
-  b.box(0, 0, 224, 160, ink);
-  for (let x = 0; x < 224; x += 16) {
-    for (let y = 0; y < 128; y += 16)
+  box(mid - 12, h - 12, 24, 12, "#664237");
+  box(mid - 11, h - 11, 22, 4, "#cb9068");
+  // A worn shop awning, gabled cottages, or stacked balconies over the pavement.
+  const height = h + 16 + Math.max(floors - 2, 0) * 15;
+  const roof = canvas(w, height),
+    b = brushes(roof);
+  const facade = height - 32 * Math.max(floors, 1);
+  b.box(0, 0, w, height, ink);
+  for (let x = 0; x < w; x += 16) {
+    for (let y = 0; y < facade; y += 16)
       roof.drawImage(
         img("roofSheet"),
         (index % 2) * 128 + 16,
@@ -1161,61 +1198,80 @@ export function cityHouse(
         16,
         16,
       );
-    for (const y of [128, 144])
+    for (let y = facade; y < height; y += 16)
       roof.drawImage(img("brickSheet"), 48, 32, 16, 16, x, y, 16, 16);
   }
-  for (let i = 0; i < 9; i++) {
-    const x = Math.floor(r() * 200),
-      y = Math.floor(r() * 110);
-    roof.drawImage(img(i % 3 ? "hole" : "litter"), x, y);
+  b.box(0, facade, w, height - facade, accent + "55");
+  if (style === "villa") {
+    for (let i = 0; i < facade; i += 6) {
+      b.box(2, i, w - 4, 5, i < facade / 2 ? "#ae5039" : "#82373a");
+      for (let j = i % 12; j < w; j += 10) b.box(j, i, 1, 3, "#f59d63");
+    }
+    b.box(0, facade / 2, w, 4, "#F6a96a");
+    b.box(32, 13, 16, 27, ink);
+    b.box(34, 15, 12, 22, "#974632");
+  } else {
+    for (let i = 0; i < 6; i++)
+      roof.drawImage(
+        img(i % 3 ? "hole" : "litter"),
+        Math.floor(r() * (w - 30)),
+        Math.floor(r() * (facade - 24)),
+      );
+    for (const x of [16, w - 48]) roof.drawImage(img("vent"), x, 8);
   }
-  for (const x of [16, 176])
-    roof.drawImage(img("vent"), x, 22 + 10 * (index % 3));
-  for (const x of [0, 222]) b.box(x, 0, 2, 160, ink);
-  for (const y of [0, 58, 122]) {
-    b.box(0, y, 224, 6, ink);
-    b.box(2, y + 1, 220, 3, accent);
-    b.box(2, y + 1, 220, 1, "#e0c296");
+  for (let y = facade; y < height; y += 32) {
+    b.box(0, y, w, 5, ink);
+    b.box(2, y + 1, w - 4, 3, accent);
+    b.box(2, y + 1, w - 4, 1, "#edcb91");
+    for (const side of [-1, 1])
+      for (let i = 0; i < Math.floor((mid - 14) / 27); i++) {
+        const x = mid + side * (30 + i * 27) - 7;
+        b.box(x - 2, y + 8, 18, 19, ink);
+        roof.drawImage(img("broken"), x, y + 8);
+        b.box(x - 3, y + 26, 20, 2, "#cfa382");
+        if (r() < 0.3) b.line(x - 2, y + 22, x + 14, y + 11, "#ab6e40", 3);
+        if (home && y < height - 32 && i % 2 === 0) {
+          b.box(x - 5, y + 23, 24, 6, "#382f3e");
+          b.box(x - 5, y + 21, 24, 2, "#c49368");
+          for (let j = 0; j < 23; j += 5)
+            b.box(x - 4 + j, y + 23, 1, 5, "#9f785c");
+        }
+      }
+    if (style === "civic")
+      for (const x of [9, mid - 23, mid + 18, w - 14]) {
+        b.box(x, y, 6, 32, "#c7ab90");
+        b.box(x, y, 2, 32, "#ffdda8");
+      }
   }
-  for (const x of [15, 45, 75, 136, 166, 196]) {
-    b.box(x - 2, 135, 17, 18, ink);
-    roof.drawImage(img("broken"), x, 136);
-    b.box(x - 3, 152, 19, 2, "#bd886f");
-    if ((x + index) % 4 === 0) b.line(x - 2, 147, x + 14, 139, "#ae734a", 3);
+  if (style === "market" || style === "clinic") {
+    for (let i = 0; i < w; i += 8) {
+      b.box(i, height - 43, 8, 14, i % 16 ? accent : "#f5d6a5");
+      b.box(i, height - 29, 8, 2, "#37222c");
+    }
+    if (style === "clinic") {
+      b.box(mid - 23, 15, 46, 46, accent);
+      b.box(mid - 6, 21, 12, 34, "#ceffe2");
+      b.box(mid - 17, 32, 34, 12, "#ceffe2");
+    }
+  } else if (industry) {
+    for (const x of [12, w - 72]) {
+      b.box(x, height - 27, 60, 27, ink);
+      for (let j = 0; j < 5; j++)
+        b.box(x + 2, height - 25 + j * 5, 56, 4, "#787684");
+      b.box(x, height - 9, 60, 3, accent);
+    }
   }
-  b.box(98, 132, 28, 28, "#201b2b");
-  roof.drawImage(img("ajar"), 98, 133);
-  b.box(76, 110, 72, 19, ink);
-  b.box(78, 112, 68, 15, accent);
+  for (const x of [0, w - 3]) b.box(x, 0, 3, height, ink);
+  b.box(mid - 14, height - 27, 28, 27, ink);
+  roof.drawImage(img("ajar"), mid - 14, height - 27);
+  b.box(mid - 38, height - 49, 76, 19, ink);
+  b.box(mid - 36, height - 47, 72, 15, accent);
   roof.font = '11px "Pixelify Sans", monospace';
   roof.textAlign = "center";
-  roof.fillStyle = "#ffefbb";
-  roof.fillText(title.toUpperCase(), 112, 123, 64);
-  for (const [layer, c] of [
-    ["floor", floor],
-    ["roof", roof],
-  ] as const) {
-    if (!inset) {
-      s.textures.addCanvas(layer + index, c.canvas);
-      continue;
-    }
-    const g = canvas(224 - inset * 2, c.canvas.height);
-    g.drawImage(
-      c.canvas,
-      inset,
-      0,
-      g.canvas.width,
-      c.canvas.height,
-      0,
-      0,
-      g.canvas.width,
-      c.canvas.height,
-    );
-    const trim = brushes(g);
-    for (const x of [0, g.canvas.width - 3])
-      trim.box(x, 0, 3, g.canvas.height, "#3e2d38");
-    s.textures.addCanvas(layer + index, g.canvas);
-  }
+  roof.fillStyle = "#fff6ca";
+  roof.fillText(title.toUpperCase(), mid, height - 36, 67);
+  s.textures.addCanvas("floor" + index, floor.canvas);
+  s.textures.addCanvas("roof" + index, roof.canvas);
 }
 
 export function paintRidge(

@@ -478,3 +478,167 @@ p {
   padding: 6px 12px;
   border-radius: 4px;
 }
+#mini {
+  position: absolute;
+  right: var(--margin);
+  top: calc(var(--margin) + 82px);
+  width: 214px;
+  padding: 6px;
+  background: #3d2930;
+  box-shadow:
+    0 4px #160f1f88,
+    inset 0 0 0 2px #a76b43,
+    inset 0 5px #edba67;
+  border-radius: 5px;
+}
+#mini canvas {
+  width: 100%;
+  border: 2px solid #211725;
+}
+#mini:before,
+#mini:after {
+  content: "";
+  position: absolute;
+  background: #edb756;
+  border: 2px solid #462e2a;
+  box-shadow: inset 2px 2px #ffe2a2;
+  transform: rotate(45deg);
+  top: 0;
+  width: 8px;
+  height: 8px;
+}
+#mini:before {
+  left: 0;
+}
+#mini:after {
+  right: 0;
+}
+#mini:hover {
+  filter: brightness(1.13);
+}
+#mini #place {
+  display: block;
+  font-size: 15px;
+  padding: 5px 0 2px;
+  color: #ffe4a0;
+}
+#compass {
+  position: absolute;
+  top: 12px;
+  right: 11px;
+  font-size: 15px;
+  color: #ffdd79;
+  background: #251b29df;
+  border: 1px solid #dcb271;
+  padding: 2px 4px 4px;
+  line-height: 1;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 88%, 0 100%);
+}
+#compass::before {
+  content: "";
+  display: block;
+  width: 11px;
+  height: 13px;
+  background: linear-gradient(to right, #ffe7a4 50%, #d68347 50%);
+  clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%);
+}
+#waypoint:not(:empty) {
+  top: calc(var(--margin) + 298px);
+  font-size: 16px;
+}
+#order {
+  color: #b4d7b6;
+  font-size: 16px;
+}
+#quest {
+  max-width: 29vw;
+}
+#dialog .legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 13px;
+  font-size: 15px;
+}
+#dialog .legend span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+#dialog .route {
+  color: #ffd580;
+  font-size: 16px;
+  margin: 6px 0;
+}
+#dialog[data-page="map"] {
+  padding: 15px 20px;
+  scrollbar-width: thin;
+}
+#dialog[data-page="map"] h1 {
+  margin-bottom: 7px;
+  font-size: 28px;
+}
+#dialog[data-page="map"] > canvas {
+  max-width: 100%;
+  box-shadow: 0 0 0 2px #896342;
+}
+#dialog[data-page="map"] button {
+  margin-top: 9px;
+}
+#dialog[data-page="build"] {
+  scrollbar-color: #ad704a #382536;
+  scrollbar-width: thin;
+}
+@media (max-width: 1080px), (max-height: 730px) {
+  #mini {
+    width: 164px;
+  }
+  #waypoint:not(:empty) {
+    top: calc(var(--margin) + 267px);
+  }
+}
+@media (max-width: 760px) {
+  #mini {
+    width: 135px;
+  }
+  #mini #place {
+    font-size: 14px;
+  }
+  #quest {
+    max-width: 38vw;
+  }
+}
+@media (max-height: 520px) {
+  #mini {
+    width: 128px;
+  }
+  #quest {
+    bottom: var(--margin);
+  }
+  #tip {
+    max-width: 58vw;
+  }
+}
+#dialog details {
+  background: #241b2a;
+  border: 2px solid #6c4a43;
+  border-radius: 4px;
+  padding: 9px 13px;
+  text-align: left;
+  color: #ffc85f;
+  margin-bottom: 10px;
+}
+#dialog summary {
+  cursor: pointer;
+  font-size: 17px;
+}
+#dialog details p {
+  white-space: pre-line;
+}
+#dialog details p:last-child {
+  margin-bottom: 0;
+}
+#dialog .legend {
+  gap: 4px 9px;
+  font-size: 14px;
+}

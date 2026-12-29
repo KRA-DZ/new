@@ -44,7 +44,7 @@ with sync_playwright() as pw:
     }""")
     wait("stalker.pic.texture.key.startsWith('stalker-') && stalker.pic.displayHeight>=1.6*hero.pic.displayHeight")
     press("Space")
-    wait("tree.hp===2 && stalker.brain.phase==='search' && stalker.brain.lastKnown.x===tree.x")
+    wait("tree.hp===2 && stalker.brain.phase==='search' && stalker.brain.lastKnown?.x===tree.x")
     page.keyboard.down("a")
     wait("hero.x < -90")
     page.keyboard.up("a")

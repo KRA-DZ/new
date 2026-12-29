@@ -129,7 +129,7 @@ with sync_playwright() as pw:
         press("e")
         wait("!scene.room")
         assert evaluate(f"Math.abs(hero.x-{x+52})<12 && Math.abs(hero.y-{y-100})<24")
-    print("Seven city stairs, locked-room barrier and rare loot OK")
+    print("All city stairs, locked-room barrier and rare loot OK")
     approach(434, -69)
     press("e")
     wait('scene.room==="crypt"')
